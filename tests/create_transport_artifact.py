@@ -81,7 +81,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="New isolated test directory")
     parser.add_argument("--curriculum", type=Path,
-        default=Path(__file__).resolve().parents[3] / "AlgoVenture_Backend/src/main/resources/curriculum.json")
+        default=Path(__file__).resolve().parents[2] / "AlgoVenture_Backend/src/main/resources/curriculum.json")
     parser.add_argument("--catalog", type=Path, help="Optional real test candidate IDs for backend-to-AI transport")
     parser.add_argument("--observations", type=Path, help="Optional JSONL test histories added to exact test vocab")
     parser.add_argument("--encoding-version", default="game-state-v1")

@@ -8,7 +8,7 @@ import unittest
 
 from prepare_game_dataset import candidate_questions, learner_split, prepare
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 BACKEND = Path(os.environ.get("ALGOVENTURE_BACKEND_ROOT", ROOT.parent / "AlgoVenture_Backend"))
 CATALOG = json.loads(Path(__file__).with_name("bubble-candidates.json").read_text())
 

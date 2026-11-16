@@ -3,7 +3,7 @@
   "models": [
     {
       "id": "bubble",
-      "manifestPath": "../.runtime/ai-research/game-artifact/manifest.json",
+      "manifestPath": ".runtime/ai-research/game-artifact/manifest.json",
       "lessonIds": ["bubble"]
     }
   ]

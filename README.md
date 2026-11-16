@@ -25,19 +25,19 @@ Unity/Learner tiếp tục xác thực qua JWT Bearer của backend.
 
 ## Chạy Windows
 
-Từ thư mục `ai-service`, tạo môi trường riêng và cài dependencies:
+Đặt `AlgoVenture_AI` cùng cấp với `AlgoVenture_Backend` và `AlgoVenture_Unity` khi làm việc local. Từ thư mục gốc của `AlgoVenture_AI`, chạy:
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.lock.txt
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8090
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-ai.ps1
 ```
 
-Để backend gọi service, mở terminal khác tại thư mục gốc `AlgoVenture_AdminUI` và đặt biến trước khi khởi động backend. Wrapper chuyển tiếp tới repo `AlgoVenture_Backend` cùng cấp và tự chuẩn bị database local; cài các công cụ theo [README](../README.md).
+Để Backend gọi AI, mở terminal ở thư mục gốc `AlgoVenture_Backend` và đặt biến trước khi khởi động theo [README Backend](../AlgoVenture_Backend/README.md). Cũng có thể đặt `AI_SERVICE_URL` trong file `.env` của Backend.
 
 ```powershell
-$env:AI_SERVICE_URL='http://127.0.0.1:8090'
+$env:AI_SERVICE_URL='http://127.0.0.1:8000'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1
 ```
 
@@ -58,10 +58,10 @@ coverage đã khai báo. Hai model không được tranh cùng contract/lesson.
 `AI_MODEL_MANIFEST` vẫn dùng được cho một model, với Bubble là mặc định cũ;
 khi có registry thì registry được ưu tiên.
 
-Từ thư mục gốc `AlgoVenture_AdminUI`:
+Từ thư mục gốc `AlgoVenture_AI`:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-ai.ps1 -Registry .\ai-service\model-registry.example.json -Experimental
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-ai.ps1 -Registry .\model-registry.example.json -Experimental
 ```
 
 Request thêm `lessonId` tùy chọn. Contract/lesson chưa có model trả
@@ -95,18 +95,18 @@ trong FastAPI TestClient; `AI_TEST_MANIFEST` chạy kiểm thử artifact Bubble
 
 ### Chế độ dev thử nghiệm đã nối Game
 
-Từ thư mục gốc AdminUI, chạy hai terminal:
+Chạy hai terminal từ thư mục gốc của từng repo:
 
 ```powershell
-# Terminal 1: AI http://127.0.0.1:8000
+# Terminal 1: AlgoVenture_AI (http://127.0.0.1:8000)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-ai.ps1 -Experimental
-# Terminal 2: backend http://127.0.0.1:8081
+# Terminal 2: AlgoVenture_Backend (http://127.0.0.1:8081)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1 -SkipBuild -ExperimentalAi
 ```
 
-Sau khi sửa Java, chạy `.\mvnw.cmd package` bằng JDK 21 trong repo [AlgoVenture_Backend](../../AlgoVenture_Backend/README.md) cùng cấp với AdminUI để build lại JAR, với PostgreSQL test riêng theo hướng dẫn của Backend.
+Sau khi sửa Java, chạy `.\mvnw.cmd package` bằng JDK 21 trong repo [AlgoVenture_Backend](../AlgoVenture_Backend/README.md) để build lại JAR, với PostgreSQL test riêng theo hướng dẫn của Backend.
 Trên Windows, dừng backend cũ trước bước package để tránh jar bị khóa.
-Mở Unity theo [README Unity](../../AlgoVenture_Unity/README.md), kết nối Backend ở `http://127.0.0.1:8081` và dùng luồng luyện bổ trợ của client.
+Mở Unity theo [README Unity](../AlgoVenture_Unity/README.md), kết nối Backend ở `http://127.0.0.1:8081` và dùng luồng luyện bổ trợ của client.
 Tài khoản chưa có history phù hợp cần luyện một bài trong thư viện trước.
 
 Artifact dev nằm tại `.runtime/ai-research/game-artifact/manifest.json`, không
@@ -186,8 +186,8 @@ metadata đã nhận vẫn bất biến. Bài bổ trợ lưu log nhưng UI khô
 
 ## Kiểm tra
 
-Backend: chạy `.\mvnw.cmd test` trong repo [AlgoVenture_Backend](../../AlgoVenture_Backend/README.md), với PostgreSQL test riêng theo hướng dẫn của repo; không trỏ test suite vào database đang sử dụng.
-Unity: chạy các bộ EditMode/PlayMode theo [README Unity](../../AlgoVenture_Unity/README.md).
+Backend: chạy `.\mvnw.cmd test` trong repo [AlgoVenture_Backend](../AlgoVenture_Backend/README.md), với PostgreSQL test riêng theo hướng dẫn của repo; không trỏ test suite vào database đang sử dụng.
+Unity: chạy các bộ EditMode/PlayMode theo [README Unity](../AlgoVenture_Unity/README.md).
 Kiểm thử bằng API/model response giả lập không chứng minh chất lượng model thật.
 Test backend dùng gateway mock để kiểm tra contract,
 idempotency, quyền truy cập và provenance. Test service kiểm tra policy, encoding,

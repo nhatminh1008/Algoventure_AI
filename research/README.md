@@ -37,10 +37,17 @@ Cài `requirements.txt` trong môi trường research riêng (Python 3.11).
 Môi trường đã chạy tại repo là `.runtime/ai-research-venv`, dùng PyTorch CPU
 có sẵn qua `--system-site-packages`. Service FastAPI vẫn dùng môi trường riêng.
 
-Từ thư mục gốc AdminUI, PowerShell:
+Từ thư mục gốc AlgoVenture_AI, tạo môi trường research bằng PowerShell:
 
 ```powershell
-& .runtime/ai-research-venv/Scripts/python.exe ai-service/research/audit_csedm.py `
+python -m venv .runtime/ai-research-venv
+& .runtime/ai-research-venv/Scripts/python.exe -m pip install -r research/requirements.txt
+```
+
+Chạy kiểm chứng checkpoint:
+
+```powershell
+& .runtime/ai-research-venv/Scripts/python.exe research/audit_csedm.py `
   --archive 'C:\Users\Nhat Minh\Desktop\CSEDM\Bản 2\CSEDM_FRESH_V2_M01_FULL.zip' `
   --output .runtime/ai-research/csedm
 ```
@@ -74,11 +81,11 @@ Không đủ để chia train/validation/test theo người học và đánh gi�
 hoặc dùng pgpass; không ghi password vào command/file được commit:
 
 ```powershell
-& .runtime/ai-research-venv/Scripts/python.exe ai-service/research/export_game_observations.py `
+& .runtime/ai-research-venv/Scripts/python.exe research/export_game_observations.py `
   --psql 'C:\Program Files\PostgreSQL\18\bin\psql.exe' `
   --output .runtime/ai-research/game
 & .runtime/ai-research-venv/Scripts/python.exe -m unittest discover `
-  -s ai-service/research -p 'test_*.py'
+  -s research -p 'test_*.py'
 ```
 
 `--include-qa` chỉ để debug pipeline; report vẫn `trainingApproved=false`.
@@ -91,10 +98,10 @@ Phần đánh giá chất lượng AI đang hoãn theo yêu cầu. Hai lệnh d�
 pipeline kỹ thuật với dữ liệu đang có, không yêu cầu đủ người tham gia nghiên cứu:
 
 ```powershell
-& .runtime/ai-research-venv/Scripts/python.exe ai-service/research/prepare_game_dataset.py `
+& .runtime/ai-research-venv/Scripts/python.exe research/prepare_game_dataset.py `
   --observations .runtime/ai-research/game/observations.jsonl `
   --output .runtime/ai-research/game/dataset
-& .runtime/ai-research-venv/Scripts/python.exe ai-service/research/train_game_simplekt.py `
+& .runtime/ai-research-venv/Scripts/python.exe research/train_game_simplekt.py `
   --experimental --dataset .runtime/ai-research/game/dataset `
   --archive 'C:\Users\Nhat Minh\Desktop\CSEDM\Bản 2\CSEDM_FRESH_V2_M01_FULL.zip' `
   --output .runtime/ai-research/experiments/bubble-dev-001 `
@@ -143,7 +150,7 @@ trong chế độ dev opt-in dưới đây. Policy vẫn là Target Correctness 
 ## Xuất ONNX và nối Game trong chế độ dev
 
 ```powershell
-& .runtime/ai-research-venv/Scripts/python.exe ai-service/research/export_game_onnx.py `
+& .runtime/ai-research-venv/Scripts/python.exe research/export_game_onnx.py `
   --experimental --experiment .runtime/ai-research/experiments/bubble-smoke-reload-20261103 `
   --dataset .runtime/ai-research/game/dataset `
   --archive 'C:\Users\Nhat Minh\Desktop\CSEDM\Bản 2\CSEDM_FRESH_V2_M01_FULL.zip' `
@@ -160,10 +167,10 @@ trước/sau chuyển ONNX. Chỉ sau khi các kiểm tra đạt mới ghi manif
 Sai lệch lớn nhất của run hiện tại là 5.96e-8; báo cáo kỹ thuật ở
 `.runtime/ai-research/game-artifact/technical-validation.json`.
 
-Chạy lại kiểm tra real-artifact trong thư mục `ai-service`:
+Chạy lại kiểm tra real-artifact từ thư mục gốc `AlgoVenture_AI`:
 
 ```powershell
-$env:AI_TEST_MANIFEST=(Resolve-Path '..\.runtime\ai-research\game-artifact\manifest.json').Path
+$env:AI_TEST_MANIFEST=(Resolve-Path '.\.runtime\ai-research\game-artifact\manifest.json').Path
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 

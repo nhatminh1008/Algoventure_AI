@@ -1,0 +1,16 @@
+.venv/
+.runtime/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.pytest_cache/
+artifacts/
+*.onnx
+*.onnx.data
+*.pt
+*.pth
+*.ckpt
+observations*.jsonl
+pseudonym.key
