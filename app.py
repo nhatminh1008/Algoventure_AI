@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
 from fastapi import FastAPI
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from model_registry import ModelRegistry
 
@@ -14,13 +14,31 @@ class StrictModel(BaseModel):
 class Observation(StrictModel):
     questionId: Annotated[str, Field(min_length=1, max_length=160)]
     kcId: Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[a-z][a-z0-9._-]*$")]
-    response: Literal[0, 1]
+    response: Annotated[StrictInt, Field(ge=0, le=1)]
+
+
+class BoardItem(StrictModel):
+    value: Annotated[StrictInt, Field(ge=-99, le=99)]
+
+
+class BubbleBoard(StrictModel):
+    items: Annotated[list[BoardItem], Field(min_length=2, max_length=8)]
+    pair: Annotated[StrictInt, Field(ge=0)]
+    end: Annotated[StrictInt, Field(ge=1)]
+    pass_number: Annotated[StrictInt, Field(alias="pass", ge=1)]
+
+    @model_validator(mode="after")
+    def valid_position(self):
+        if not self.pair < self.end < len(self.items):
+            raise ValueError("Invalid Bubble position")
+        return self
 
 
 class Candidate(StrictModel):
     id: Annotated[str, Field(min_length=1, max_length=80)]
     questionId: Annotated[str, Field(min_length=1, max_length=160)]
     kcId: Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[a-z][a-z0-9._-]*$")]
+    before: BubbleBoard | None = None
 
 
 class Recommend(StrictModel):
@@ -30,6 +48,7 @@ class Recommend(StrictModel):
     encodingVersion: Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[a-z][a-z0-9._-]*$")] = "bubble-board-v1"
     history: Annotated[list[Observation], Field(max_length=2000)]
     candidates: Annotated[list[Candidate], Field(max_length=100)]
+    historyScope: Literal["minigame"] | None = None
 
     @model_validator(mode="after")
     def distinct_candidates(self):
@@ -58,7 +77,7 @@ def health():
 @app.post("/v1/recommendations")
 def recommend(body: Recommend):
     return app.state.tutor.recommend([row.model_dump() for row in body.history],
-                                     [row.model_dump() for row in body.candidates],
+                                     [row.model_dump(by_alias=True, exclude_none=True) for row in body.candidates],
                                      prediction_target=body.predictionTarget,
                                      encoding_version=body.encodingVersion,
-                                     lesson_id=body.lessonId)
+                                     lesson_id=body.lessonId, history_scope=body.historyScope)

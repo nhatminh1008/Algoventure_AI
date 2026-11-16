@@ -24,6 +24,10 @@ def choose_target_correctness(scores: dict[str, float], target: float = 0.70) ->
 
 
 class Tutor:
+    @property
+    def inference_ready(self):
+        return self.session is not None
+
     def __init__(self, manifest_path: str | None = None, *, allow_experimental: bool = False,
                  allow_test_artifacts: bool = False):
         self.session = None
@@ -94,7 +98,7 @@ class Tutor:
 
     def recommend(self, history: list[dict], candidates: list[dict],
                   *, prediction_target: str = TARGET, encoding_version: str = "bubble-board-v1",
-                  lesson_id: str | None = None) -> dict:
+                  lesson_id: str | None = None, history_scope: str | None = None) -> dict:
         if not history:
             return unavailable("insufficient_history", "no_observations")
         if self.session is None:

@@ -1,6 +1,6 @@
 # Dịch vụ AI luyện tập
 
-simpleKT + Target Correctness (mục tiêu 0.70). Spring Boot gọi dịch vụ nội bộ;
+Model thích nghi + Target Correctness (mục tiêu 0.70). Spring Boot gọi dịch vụ nội bộ;
 Unity/Learner tiếp tục xác thực qua JWT Bearer của backend.
 
 ## Trạng thái triển khai
@@ -48,6 +48,42 @@ Internet; endpoint này dành cho backend tin cậy và không xử lý tài kho
 Swagger nội bộ của AI ở `/docs`, health ở `/health`.
 
 ## Nạp artifact
+
+### Model Bubble từ log minigame (2026-11-17)
+
+Model thử nghiệm mới là **logistic regression C=1**, dùng 29 đặc trưng bàn chơi
+và 6 đặc trưng từ các câu trả lời trước đó. Model được chọn bằng validation BCE;
+không phải checkpoint simpleKT cũ. Xem số liệu và giới hạn đánh giá trong
+[báo cáo nghiên cứu](research/bubble-minigame-feature-results.json).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-ai.ps1 -Manifest .\.runtime\ai-research\bubble-serving-20261117\manifest.json -Experimental
+```
+
+Trong `.env` của Backend, đặt hai dòng sau rồi khởi động lại Backend đã build:
+
+```properties
+AI_SERVICE_URL=http://127.0.0.1:8000
+AI_BUBBLE_FEATURE_MODEL_ENABLED=true
+```
+
+Backend chỉ lấy các first response của **minigame Bubble**, lọc trước giới hạn
+2.000 quan sát và giữ thứ tự thời gian. Request gửi `historyScope: "minigame"`
+và `candidates[].before` chứa `items: [{value: ...}]`, `pair`, `end`, `pass`.
+AI kiểm tra hash bàn chơi và tính đặc trưng dùng cùng mã nguồn với lúc train.
+Board mới không cần xuất hiện trong vocabulary. Không gửi nhãn của candidate.
+
+Health phải báo `experimental_ready`, `inferenceReady: true`,
+`qualityValidated: false`. Model và bằng chứng kiểm tra kỹ thuật được ràng buộc
+bằng SHA256; không bật `AI_ALLOW_TEST_ARTIFACTS`. Các trọng số chỉ nằm trong
+`.runtime`, không commit. Đóng gói lại bằng `research/package_bubble_linear.py`
+sau khi thay mã serving; không tự sửa hash để bỏ qua kiểm tra.
+
+Trong Game: **Bài luyện bổ trợ → Bubble Sort → Xem đề xuất cho tôi**.
+Model ước lượng khả năng đúng ở cơ hội đổi chỗ đầu tiên, rồi chọn bài có xác suất
+gần 0,70 nhất; không dự đoán độ đúng của toàn bài. Chất lượng chọn bài bổ trợ
+chưa được xác nhận bằng dữ liệu bổ trợ, nên giao diện giữ nhãn **AI thử nghiệm**.
+Log mới thay đổi đầu vào, không tự train lại model.
 
 ### Registry nhiều model
 

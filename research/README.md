@@ -1,5 +1,67 @@
 # Kiểm chứng checkpoint và chuẩn bị dữ liệu Game
 
+## Thử nghiệm chỉ dùng minigame Bubble — 17/11/2026
+
+Nhánh research mới dùng **trạng thái trước thao tác và lịch sử trả lời đã có**,
+không dùng board hash làm embedding. `bubble_state_features.py` tạo 29 đặc trưng
+bàn (thứ hạng giá trị, vị trí, nghịch thế, trùng số…) và 6 đặc trưng lịch sử nhân
+quả. Board chưa gặp vẫn được biểu diễn; đáp án hiện tại, hành động đã chọn,
+trạng thái sau thao tác và thông tin tương lai không được đưa vào đầu vào.
+
+`prepare_bubble_features.py` đọc DB trong giao dịch chỉ đọc để bổ sung `before`
+vào snapshot đã chốt. Nó đối chiếu HMAC learner/attempt/sequence, nhãn và hash
+bàn, giữ nguyên người học/thứ tự/nhãn của các tập. Key riêng và dữ liệu từng
+người nằm trong `.runtime`, không commit. Dependency đọc DB nằm trong
+`requirements-pilot.txt`; training dùng môi trường research riêng.
+
+Ví dụ từ gốc repo, thay đường dẫn snapshot/output bằng thư mục của lượt chạy:
+
+```powershell
+.\.venv\Scripts\python.exe research\prepare_bubble_features.py `
+  --snapshot .runtime\ai-research\bubble-minigame\snapshots\20261116-235344-656505 `
+  --key .runtime\ai-research\bubble-minigame\pseudonym.key `
+  --output .runtime\ai-research\bubble-minigame\features-new
+
+.\.runtime\ai-research-venv\Scripts\python.exe research\train_bubble_features.py `
+  --dataset .runtime\ai-research\bubble-minigame\features-new `
+  --archive 'C:\Users\Nhat Minh\Desktop\DOCUMENT\CSEDM\Bản 2\CSEDM_FRESH_V2_M01_FULL.zip' `
+  --output .runtime\ai-research\experiments\bubble-features-new --experimental
+```
+
+Trainer giữ attention nhân quả simpleKT đã pin, giảm về 32 dimensions/1 block,
+thêm nhánh tuyến tính trực tiếp từ đặc trưng và khởi tạo theo tỷ lệ đúng train.
+Hai cấu hình dropout 0.10/0.25, seed 42, AdamW 0.001, weight decay 0.01;
+tối thiểu 15/tối đa 60 epoch, patience 5. Chọn checkpoint bằng BCE validation,
+kể cả epoch 0; trainer không mở `test.jsonl`. Source, cấu hình, hash và đường
+loss được lưu trong từng experiment để tái lập.
+
+`evaluate_bubble_features.py` đối chiếu model với tỷ lệ đúng train, prior lịch
+sử và logistic regression L2 `C=1`. Cần protocol và `final-selection-plan.json`
+được chốt trước đánh giá; hệ số logistic chỉ fit trên train. Threshold báo cáo
+là 0.5, không chỉnh theo test. Các file `evaluation.json`, `test-predictions.jsonl`
+và `structural-logistic-model.json` lưu kết quả/đầu ra. `bubble_linear_model.py`
+cung cấp `predict_probabilities` và `predict_next` để nạp artifact JSON này.
+
+Ở lượt chạy hiện tại, logistic 35 đặc trưng có validation BCE thấp nhất nên
+được chọn làm **ứng viên research tạm thời**, thay vì mặc định model sâu hơn
+phải tốt hơn. Xem [kết quả tổng hợp](bubble-minigame-feature-results.json).
+Test chỉ có 3 tài khoản/99 targets/8 nhãn sai và đã được xem trước lần cải tiến;
+so sánh này là retrospective, cần người học mới để xác nhận độc lập. BCE/Brier
+giảm nhưng AUC cũng giảm, và chưa phát hiện nhãn sai ở threshold 0.5.
+
+Đây là contract research mới; artifact feature/simpleKT hoặc logistic **chưa
+tương thích loader ONNX đang phục vụ Game**. Không thay registry, policy Target
+Correctness hay bật model trong service từ kết quả này.
+
+Kiểm tra đầy đủ, gồm các test cần source archive:
+
+```powershell
+$env:BUBBLE_SIMPLEKT_ARCHIVE = 'C:\Users\Nhat Minh\Desktop\DOCUMENT\CSEDM\Bản 2\CSEDM_FRESH_V2_M01_FULL.zip'
+.\.runtime\ai-research-venv\Scripts\python.exe -m unittest discover -s research -p 'test_*.py' -v
+```
+
+## Hồ sơ kiểm chứng trước đó
+
 Ngày kiểm tra: 03/11/2026. Giữ lựa chọn **simpleKT + Target Correctness 0.70**.
 
 ## Đã kiểm chứng

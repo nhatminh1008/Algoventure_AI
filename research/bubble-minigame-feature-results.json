@@ -1,0 +1,72 @@
+{
+  "date": "2026-11-17",
+  "scope": "Bubble minigame only; no supplementary data",
+  "observations": 781,
+  "learners": 26,
+  "splitLearners": {
+    "train": 19,
+    "validation": 4,
+    "test": 3
+  },
+  "scoredTargets": {
+    "train": 538,
+    "validation": 118,
+    "test": 99
+  },
+  "features": 35,
+  "recommendedResearchModel": "L2 logistic regression C=1 on pre-action board and causal history features",
+  "selection": "Lowest observed validation BCE, frozen before final retrospective evaluation",
+  "validationBce": {
+    "original_simplekt": 0.17626726223250566,
+    "feature_simplekt_v1": 0.18977559016922774,
+    "feature_simplekt_v2": 0.18243155641070866,
+    "structural_logistic": 0.1736882696479661,
+    "history_prior": 0.19207680455394122,
+    "train_prior": 0.1897966792628328
+  },
+  "retrospectiveTest": {
+    "originalSimpleKT": {
+      "targets": 99,
+      "bce": 0.28257426027837956,
+      "brierScore": 0.07450130948385454,
+      "rocAuc": 0.709478021978022,
+      "incorrectAveragePrecision": 0.29645073249131043,
+      "accuracy": 0.9191919191919192,
+      "incorrectRecall": 0.0,
+      "predictionMinimum": 0.930861234664917,
+      "predictionMaximum": 0.9497749209403992
+    },
+    "featureSimpleKT": {
+      "targets": 99,
+      "bce": 0.27745989043495006,
+      "brierScore": 0.07378909643599836,
+      "rocAuc": 0.6456043956043956,
+      "incorrectAveragePrecision": 0.22110530615755072,
+      "accuracy": 0.9191919191919192,
+      "incorrectRecall": 0.0,
+      "predictionMinimum": 0.9086582064628601,
+      "predictionMaximum": 0.9353993535041809
+    },
+    "selectedStructuralLogistic": {
+      "targets": 99,
+      "bce": 0.2720554541748162,
+      "brierScore": 0.07190450119706945,
+      "rocAuc": 0.6456043956043956,
+      "incorrectAveragePrecision": 0.2295457055784383,
+      "accuracy": 0.9191919191919192,
+      "incorrectRecall": 0.0,
+      "predictionMinimum": 0.6801999455455908,
+      "predictionMaximum": 0.9904071726295909
+    }
+  },
+  "relativeBceReductionFromOriginal": 0.03722492661999969,
+  "relativeBrierReductionFromOriginal": 0.034855874410473976,
+  "limitations": [
+    "Only three test learners and eight incorrect targets; within-learner responses are correlated.",
+    "Prior test results informed the redesign, so this reused set is not untouched.",
+    "No genuinely new learners were added to this comparison.",
+    "Feature encoding fixes unseen-board representation, but does not guarantee predictive quality.",
+    "Threshold remains 0.5; diagnostic baselines are fitted on train only without tuning."
+  ],
+  "deploymentReady": false
+}

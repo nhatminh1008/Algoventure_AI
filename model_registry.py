@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from tutor import Tutor, unavailable
+from bubble_linear_tutor import ARCHITECTURE as LINEAR_ARCHITECTURE, BubbleLinearTutor
 
 LESSON = re.compile(r"[a-z][a-z0-9-]{0,49}")
 CONTRACT = re.compile(r"[a-z][a-z0-9._-]{0,79}")
@@ -19,7 +20,7 @@ class ModelBinding:
     encoding: str
     target: str
     lessons: list[str]
-    tutor: Tutor
+    tutor: Tutor | BubbleLinearTutor
 
 
 class ModelRegistry:
@@ -88,7 +89,9 @@ class ModelRegistry:
             raise ValueError("Models must declare supported lesson IDs")
         if declared and not set(lessons).issubset(set(declared)):
             raise ValueError("Registry cannot expand model-declared lesson coverage")
-        tutor = Tutor(str(path), allow_experimental=experimental, allow_test_artifacts=test_artifacts)
+        tutor = (BubbleLinearTutor(str(path), allow_experimental=experimental)
+                 if manifest.get("architecture") == LINEAR_ARCHITECTURE else
+                 Tutor(str(path), allow_experimental=experimental, allow_test_artifacts=test_artifacts))
         return ModelBinding(model_id, encoding, target, list(lessons), tutor)
 
     @property
@@ -112,9 +115,9 @@ class ModelRegistry:
             result.append(dict(id=model.id, encodingVersion=model.encoding,
                                predictionTarget=model.target, lessonIds=model.lessons,
                                modelVersion=manifest.get("modelVersion"), modelStatus=model.tutor.reason,
-                               inferenceReady=model.tutor.session is not None,
+                               inferenceReady=model.tutor.inference_ready,
                                experimental=model.tutor.experimental, testOnly=model.tutor.test_only,
-                               qualityValidated=bool(model.tutor.session is not None
+                               qualityValidated=bool(model.tutor.inference_ready
                                    and not model.tutor.experimental and not model.tutor.test_only
                                    and manifest.get("validation", {}).get("status") == "passed"),
                                lessonCoverage=[dict(lessonId=lesson,
@@ -123,12 +126,15 @@ class ModelRegistry:
                                        "bubble.next_swap.v1" in manifest.get("kcVocab", {})
                                        if model.encoding == "bubble-board-v1" else None))
                                    for lesson in model.lessons],
+                               architecture=manifest.get("architecture"),
+                               historyScope=manifest.get("historyScope"),
+                               featureCount=manifest.get("featureCount"),
                                questionVocabSize=len(manifest.get("questionVocab", {})),
                                kcVocabSize=len(manifest.get("kcVocab", {}))))
         return result
 
     def recommend(self, history, candidates, *, prediction_target="first_swap_opportunity",
-                  encoding_version="bubble-board-v1", lesson_id=None):
+                  encoding_version="bubble-board-v1", lesson_id=None, history_scope=None):
         if not history:
             return unavailable("insufficient_history", "no_observations")
         if self.configuration_error:
@@ -146,5 +152,6 @@ class ModelRegistry:
         if len(matching) != 1:
             return unavailable("model_not_ready", "lesson_required_for_model_route")
         result = matching[0].tutor.recommend(history, candidates, prediction_target=prediction_target,
-                                             encoding_version=encoding_version, lesson_id=lesson_id)
+                                             encoding_version=encoding_version, lesson_id=lesson_id,
+                                             history_scope=history_scope)
         return {**result, "lessonId": lesson_id, "modelId": matching[0].id}
