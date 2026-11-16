@@ -1,0 +1,3 @@
+# Only for the read-only Bubble pilot audit.
+psycopg[binary]==3.3.9
+certifi

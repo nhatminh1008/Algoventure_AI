@@ -58,6 +58,46 @@ Không tạo manifest triển khai Game. Export dùng TorchScript ONNX exporter
 khi đổi exporter hoặc dependency. Summary được đặt `running` trước mỗi lần chạy;
 chỉ có `passed` khi cả 5 fold hoàn tất.
 
+## Đợt chạy thử 12 học viên với ba bài Bubble
+
+Mỗi học viên dùng một tài khoản Learner riêng. Vào **Luyện bổ trợ → Bubble**,
+chọn bài thủ công theo thứ tự được phân, chơi mỗi bài một lượt rồi đồng bộ trước
+khi mở bài tiếp theo. Ghi lại giờ bắt đầu đợt. A là **Đổi chỗ cơ bản**, B là
+**Các số bằng nhau**, C là **Thử thách số âm**.
+
+| Suất | Thứ tự |
+| --- | --- |
+| P01–P02 | A → B → C |
+| P03–P04 | A → C → B |
+| P05–P06 | B → A → C |
+| P07–P08 | B → C → A |
+| P09–P10 | C → A → B |
+| P11–P12 | C → B → A |
+
+Từ thư mục gốc AlgoVenture_AI, cài dependency kiểm tra và tạo danh sách riêng.
+Điền email của 12 tài khoản vào `.runtime/bubble-pilot-roster.json`.
+Giữ file này trong `.runtime` trên máy người điều phối.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r research/requirements-pilot.txt
+.\.venv\Scripts\python.exe research/check_bubble_pilot.py --init-roster
+```
+
+Sau khi học viên đồng bộ, thay mốc ví dụ bằng **giờ bắt đầu thật**, kèm múi giờ.
+Có thể thêm `--until` để giới hạn thời điểm bắt đầu lượt cuối, hoặc
+`--backend-env` nếu Backend không nằm ở thư mục cùng cấp.
+
+```powershell
+.\.venv\Scripts\python.exe research/check_bubble_pilot.py --since '2026-11-16T15:00:00+07:00'
+```
+
+Script đọc PostgreSQL trong giao dịch chỉ đọc qua cấu hình Backend, rồi in bảng
+12 suất theo mã để thấy ô còn thiếu và thứ tự thực tế. Cả **Đúng** và **Sai** đều
+tính nếu là thao tác đầu tiên được Backend chấm trên đúng bàn mở đầu.
+Lượt chơi lại không làm tăng tổng. Biên thời gian dựa trên lúc bắt đầu lượt,
+nên lượt đồng bộ muộn vẫn được tính khi chạy kiểm tra lại. Đủ 36 log thì mã thoát
+là 0, thiếu log là 1, lỗi tham số hoặc kết nối là 2.
+
 ## Dữ liệu Game hiện tại
 
 `export_game_observations.py` đọc **read-only** các firstResponse đã được backend
