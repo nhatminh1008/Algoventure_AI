@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from model_registry import ModelRegistry
+from bubble_completion import CompletionPredictor, CompletionRequest
 
 
 class StrictModel(BaseModel):
@@ -60,6 +61,7 @@ class Recommend(StrictModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.tutor = ModelRegistry.from_environment()
+    app.state.bubble_completion = CompletionPredictor.from_environment()
     yield
 
 
@@ -71,7 +73,8 @@ def health():
     tutor = app.state.tutor
     return {"status": "ok", "modelStatus": tutor.reason,
             "experimental": tutor.experimental,
-            "models": tutor.coverage() if isinstance(tutor, ModelRegistry) else []}
+            "models": tutor.coverage() if isinstance(tutor, ModelRegistry) else [],
+            "bubbleCompletionModelStatus": app.state.bubble_completion.status}
 
 
 @app.post("/v1/recommendations")
@@ -81,3 +84,8 @@ def recommend(body: Recommend):
                                      prediction_target=body.predictionTarget,
                                      encoding_version=body.encodingVersion,
                                      lesson_id=body.lessonId, history_scope=body.historyScope)
+
+
+@app.post("/v1/bubble/pass-probabilities")
+def bubble_pass_probabilities(body: CompletionRequest):
+    return app.state.bubble_completion.predict(body)

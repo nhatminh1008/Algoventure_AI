@@ -49,6 +49,21 @@ Swagger nội bộ của AI ở `/docs`, health ở `/health`.
 
 ## Nạp artifact
 
+### Dự đoán vượt qua màn Bubble Sort
+
+`POST /v1/bubble/pass-probabilities` nhận lịch sử tối đa 20 lượt minigame đã
+kết thúc và trả xác suất qua màn Thường và Khó. Backend chọn xác suất gần 0,70
+nhất. Khi chưa có model, endpoint trả `model_not_ready` và Game gợi ý theo
+kết quả lượt chơi, ví dụ qua Dễ thì thử Thường, hết giờ ở Dễ thì xem demo
+và chơi lại Dễ.
+
+Đặt `AI_BUBBLE_COMPLETION_MODEL` trỏ tới artifact riêng với
+`predictionTarget: bubble_level_completion`, `schemaVersion: 1`, `modelVersion`,
+`featureNames` theo `bubble_completion.py`, `coefficients`, `intercept` và
+bằng chứng đánh giá chia theo người học. Cần cả kết quả hoàn thành lẫn hết giờ
+ở Thường và Khó trong tập đánh giá. Model chỉ nạp khi bật thử nghiệm.
+Artifact dự đoán bước đổi chỗ có mục tiêu khác và không dùng cho endpoint này.
+
 ### Model Bubble từ log minigame (2026-11-17)
 
 Model thử nghiệm mới là **logistic regression C=1**, dùng 29 đặc trưng bàn chơi
