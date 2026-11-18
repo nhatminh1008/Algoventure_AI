@@ -6,16 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from model_registry import ModelRegistry
 from bubble_completion import CompletionPredictor, CompletionRequest
+from tutor import POLICY, TARGET_CORRECTNESS
 
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-class Observation(StrictModel):
-    questionId: Annotated[str, Field(min_length=1, max_length=160)]
-    kcId: Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[a-z][a-z0-9._-]*$")]
-    response: Annotated[StrictInt, Field(ge=0, le=1)]
 
 
 class BoardItem(StrictModel):
@@ -35,6 +30,13 @@ class BubbleBoard(StrictModel):
         return self
 
 
+class Observation(StrictModel):
+    questionId: Annotated[str, Field(min_length=1, max_length=160)]
+    kcId: Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[a-z][a-z0-9._-]*$")]
+    response: Annotated[StrictInt, Field(ge=0, le=1)]
+    before: BubbleBoard | None = None
+
+
 class Candidate(StrictModel):
     id: Annotated[str, Field(min_length=1, max_length=80)]
     questionId: Annotated[str, Field(min_length=1, max_length=160)]
@@ -49,7 +51,7 @@ class Recommend(StrictModel):
     encodingVersion: Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[a-z][a-z0-9._-]*$")] = "bubble-board-v1"
     history: Annotated[list[Observation], Field(max_length=2000)]
     candidates: Annotated[list[Candidate], Field(max_length=100)]
-    historyScope: Literal["minigame"] | None = None
+    historyScope: Literal["minigame", "all_verified_bubble"] | None = None
 
     @model_validator(mode="after")
     def distinct_candidates(self):
@@ -73,13 +75,14 @@ def health():
     tutor = app.state.tutor
     return {"status": "ok", "modelStatus": tutor.reason,
             "experimental": tutor.experimental,
+            "policyVersion": POLICY, "targetCorrectness": TARGET_CORRECTNESS,
             "models": tutor.coverage() if isinstance(tutor, ModelRegistry) else [],
             "bubbleCompletionModelStatus": app.state.bubble_completion.status}
 
 
 @app.post("/v1/recommendations")
 def recommend(body: Recommend):
-    return app.state.tutor.recommend([row.model_dump() for row in body.history],
+    return app.state.tutor.recommend([row.model_dump(by_alias=True, exclude_none=True) for row in body.history],
                                      [row.model_dump(by_alias=True, exclude_none=True) for row in body.candidates],
                                      prediction_target=body.predictionTarget,
                                      encoding_version=body.encodingVersion,

@@ -35,7 +35,7 @@ class TutorTests(unittest.TestCase):
 
     def test_serving_preserves_history_shift_truncation_and_candidate_identity(self):
         tutor = Tutor()
-        tutor.manifest = dict(sequenceLength=3, questionVocab={"h": 0, "a": 1, "b": 2}, kcVocab={KC: 0}, outputName="probabilities", modelVersion="test-only")
+        tutor.manifest = dict(architecture="simplekt", sequenceLength=3, questionVocab={"h": 0, "a": 1, "b": 2}, kcVocab={KC: 0}, outputName="probabilities", modelVersion="test-only")
         tutor.session = Mock()
         tutor.session.run.return_value = [np.array([[.5, .4, .95], [.5, .4, .72]])]
         history = [dict(questionId="h", kcId=KC, response=r) for r in [1, 0, 1]]
@@ -43,6 +43,7 @@ class TutorTests(unittest.TestCase):
         result = tutor.recommend(history, candidates)
         self.assertEqual("b", result['exerciseId'])
         self.assertEqual(.72, result['predictedCorrectness'])
+        self.assertEqual("simplekt", result['modelArchitecture'])
         self.assertEqual("first_swap_opportunity", result['predictionTarget'])
         self.assertEqual("bubble-board-v1", result['encodingVersion'])
         feed = tutor.session.run.call_args.args[1]
@@ -54,7 +55,7 @@ class TutorTests(unittest.TestCase):
 
     def test_multi_skill_contract_rejects_incompatible_artifact(self):
         tutor = Tutor()
-        tutor.manifest = dict(sequenceLength=3, predictionTarget="first_graded_response",
+        tutor.manifest = dict(architecture="simplekt", sequenceLength=3, predictionTarget="first_graded_response",
                               encodingVersion="game-item-v2", questionVocab={"h": 0, "q": 1},
                               kcVocab={"graph.bfs.next_node.v1": 0},
                               outputName="probabilities", modelVersion="graph-test")
@@ -70,6 +71,17 @@ class TutorTests(unittest.TestCase):
         self.assertEqual("graph-q", result["exerciseId"])
         self.assertEqual("first_graded_response", result["predictionTarget"])
         self.assertEqual("game-item-v2", result["encodingVersion"])
+
+    def test_declared_training_history_scope_is_enforced_before_inference(self):
+        tutor = Tutor()
+        tutor.manifest = dict(historyScope="all_verified_bubble")
+        tutor.session = Mock()
+        history = [dict(questionId="q", kcId=KC, response=1)]
+        candidates = [dict(id="candidate", questionId="q", kcId=KC)]
+        for scope in (None, "minigame"):
+            result = tutor.recommend(history, candidates, history_scope=scope)
+            self.assertEqual("incompatible_history_scope", result['reasonCode'])
+        tutor.session.run.assert_not_called()
 
     def test_api_validation_and_honest_not_ready(self):
         with TestClient(app) as client:

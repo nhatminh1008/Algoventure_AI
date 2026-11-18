@@ -327,3 +327,25 @@ canonical encoder; không ánh xạ tùy ý về KC hoặc question của Bubble
 
 Các test generic dùng dữ liệu dựng để kiểm tra pipeline. Chúng không phải model
 graph/array/linked đã huấn luyện và không chứng minh chất lượng dự đoán.
+
+## Huấn luyện Stack và Queue
+
+Unity gửi log của sáu bài thao tác và hai màn tổng hợp khi người chơi đăng nhập.
+Backend chấm lại từng thao tác bằng đề đã cấp. Mỗi quyết định xuất tối đa một
+câu trả lời đầu tiên. Các màn tổng hợp gom các quyết định tương đương giữa các
+bộ thẻ xáo khác nhau. Ở mức Khó, loại quyết định chỉ dùng tính chẵn lẻ sau Peek.
+
+Từ thư mục AI, dùng cấu hình kết nối `PG*` của database chứa log và môi trường
+Python nghiên cứu hiện có. `$pinnedArchive` là đường dẫn tới archive simpleKT
+dùng ở các lần huấn luyện trước.
+
+```powershell
+python research/export_game_observations.py --all-contracts --curriculum ../AlgoVenture_Backend/src/main/resources/curriculum.json --output .runtime/collection-export
+python research/prepare_game_dataset.py --collections --observations .runtime/collection-export/contracts/game-state-v1--next_action/observations.jsonl --output .runtime/collection-dataset
+python research/train_game_simplekt.py --dataset .runtime/collection-dataset --archive $pinnedArchive --output .runtime/collection-training --epochs 5 --experimental
+```
+
+`--collections` dùng các quyết định có đề do Backend cấp và mã câu hỏi
+Stack/Queue hiện hành. `dataset.json` báo độ phủ theo bài và theo tập người học.
+Kết quả huấn luyện là checkpoint thử nghiệm. Chất lượng cần được đánh giá trên
+tập người học giữ riêng trước khi đăng ký model cho API.

@@ -13,7 +13,7 @@ from tutor import Tutor
 
 def fake_tutor(encoding, target, lesson):
     tutor = Tutor()
-    tutor.manifest = dict(encodingVersion=encoding, predictionTarget=target, lessonIds=[lesson],
+    tutor.manifest = dict(architecture="simplekt", encodingVersion=encoding, predictionTarget=target, lessonIds=[lesson],
                           questionVocab={"q": 0}, kcVocab={lesson + ".next_action.v1": 0}, modelVersion="unit-test")
     tutor.session = Mock()
     tutor.reason = "ready"
@@ -58,6 +58,7 @@ class RegistryTests(unittest.TestCase):
                 history=self.history, candidates=self.candidates))
             self.assertEqual(200, result.status_code)
             self.assertEqual("graph", result.json()["modelId"])
+            self.assertEqual("simplekt", result.json()["modelArchitecture"])
             self.assertEqual("graph-basics", self.graph.recommend.call_args.kwargs["lesson_id"])
             health = client.get("/health").json()
             self.assertEqual(2, len(health["models"]))

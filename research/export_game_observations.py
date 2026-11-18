@@ -73,6 +73,7 @@ def transform(rows, key, include_qa=False, *, encoding_version="bubble-board-v1"
             kcId=e["kcId"], response=int(e["correct"]),
             activity=m.get("activity") or "minigame", source=m["source"],
             exerciseId=m.get("exerciseId"), isQa=row["isQa"],
+            difficulty=m.get("difficulty"),
             lessonId=e.get("lessonId") or m.get("lessonId") or row.get("lessonId") or ("bubble" if bubble else None),
             encodingVersion=encoding_version, predictionTarget=prediction_target,
             serverVerified=True,

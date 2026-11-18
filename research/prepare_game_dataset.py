@@ -79,6 +79,32 @@ def candidate_questions(catalog):
     return result
 
 
+def collection_catalog():
+    """Reference decisions for the server's versioned Stack and Queue rules."""
+    encoding = "game-state-v1"
+    exercises = []
+
+    def add(lesson, **decision):
+        descriptor = dict(lessonId=lesson, stage=1, collectionRulesVersion=1, **decision)
+        digest = hashlib.sha256(json.dumps(descriptor, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        exercises.append(dict(id=f"{lesson}-{len(exercises) + 1}", lessonId=lesson,
+                              questionId=f"{encoding}:{digest}", kcId=lesson + ".next_action.v1"))
+
+    for lesson in ("stack-push", "stack-pop", "stack-peek", "queue-enqueue", "queue-dequeue", "queue-peek"):
+        for size in (range(2, 9) if lesson.startswith("stack-") else (4,)):
+            for step in range(1 if lesson.endswith("-peek") else size):
+                add(lesson, inputSize=size, step=step)
+    for lesson in ("stack-mixed", "queue-mixed"):
+        for difficulty, steps in (("easy", 3), ("medium", 5), ("hard", 12)):
+            for step in range(steps):
+                if difficulty == "hard" and step % 4 in (1, 2):
+                    for even in (False, True):
+                        add(lesson, difficulty=difficulty, step=step, inspectedEven=even)
+                else:
+                    add(lesson, difficulty=difficulty, step=step)
+    return dict(schemaVersion=1, encodingVersion=encoding, predictionTarget="next_action", exercises=exercises)
+
+
 def prepare(rows, catalog, seed=42, sequence_length=200):
     if not 2 <= sequence_length <= 200:
         raise ValueError("Sequence length must be 2..200")
@@ -161,18 +187,34 @@ def prepare(rows, catalog, seed=42, sequence_length=200):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--observations", type=Path, required=True)
-    parser.add_argument("--catalog", type=Path, default=Path(__file__).with_name("bubble-candidates.json"))
+    catalog_option = parser.add_mutually_exclusive_group()
+    catalog_option.add_argument("--catalog", type=Path)
+    catalog_option.add_argument("--collections", action="store_true",
+                                help="Prepare server-issued Stack and Queue decisions")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--sequence-length", type=int, default=200)
     args = parser.parse_args()
     raw = args.observations.read_bytes()
-    catalog_raw = args.catalog.read_bytes()
     rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
-    sequences, vocab, assignment, report = prepare(rows, json.loads(catalog_raw), args.seed, args.sequence_length)
+    if args.collections:
+        catalog = collection_catalog()
+        catalog_raw = (json.dumps(catalog, indent=2) + "\n").encode()
+        allowed = {(row["lessonId"], row["kcId"], row["questionId"]) for row in catalog["exercises"]}
+        selected = [row for row in rows if row.get("inputVerified") is True
+                    and row.get("inputProvenance") == "server_challenge"
+                    and (row.get("lessonId"), row.get("kcId"), row.get("questionId")) in allowed]
+    else:
+        catalog_raw = (args.catalog or Path(__file__).with_name("bubble-candidates.json")).read_bytes()
+        catalog, selected = json.loads(catalog_raw), rows
+    sequences, vocab, assignment, report = prepare(selected, catalog, args.seed, args.sequence_length)
+    if args.collections:
+        report["excludedOutsideCollectionCatalog"] = len(rows) - len(selected)
     report["observationsSha256"] = hashlib.sha256(raw).hexdigest()
     report["catalogSha256"] = hashlib.sha256(catalog_raw).hexdigest()
     args.output.mkdir(parents=True, exist_ok=True)
+    if args.collections:
+        (args.output / "catalog.json").write_bytes(catalog_raw)
     for split, records in sequences.items():
         (args.output / f"{split}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
     for name, obj in (("vocab.json", vocab), ("learner-splits.json", assignment), ("dataset.json", report)):

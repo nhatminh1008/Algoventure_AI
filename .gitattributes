@@ -1,0 +1,5 @@
+# Model manifests bind the bytes of these preprocessing/serving modules.
+# Keep them stable when checking out on Windows as well as Linux.
+bubble_task_types.py text eol=lf
+bubble_linear_tutor.py text eol=lf
+research/bubble_state_features.py text eol=lf

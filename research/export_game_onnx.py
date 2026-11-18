@@ -1,5 +1,6 @@
 """Export an experimental Game checkpoint; validate mechanics, not model quality."""
 import argparse
+from collections import Counter
 import copy
 import hashlib
 import json
@@ -12,12 +13,48 @@ import onnx
 import onnxruntime as ort
 import torch
 
-from audit_csedm import ARCHIVE_SHA, INPUTS, SixTensorModel, max_error, portable_attention_layer, source_model
+from audit_csedm import ARCHIVE_SHA, INPUTS, TOLERANCE, SixTensorModel, max_error, portable_attention_layer, source_model
 from prepare_game_dataset import candidate_questions
 
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def serving_metadata(run, dataset, observations_path=None, history_scope=None):
+    """Disclose training limits; a successful export is not quality approval."""
+    train = dataset["splits"]["train"]
+    metadata = dict(
+        deploymentPurpose="integration_pilot",
+        trainingSummary=dict(learners=train["learners"], observations=train["observations"],
+                          sequences=run["trainingSequences"], optimizerSteps=run["optimizerSteps"],
+                          validationLearners=dataset["splits"]["validation"]["learners"],
+                          testLearners=dataset["splits"]["test"]["learners"]),
+        limitations=[
+            "Technical integration pilot; calibration and educational effectiveness are not established.",
+            "Target Correctness selects the nearest available probability to 0.70; it does not guarantee 70% correctness.",
+            "Only candidate question IDs present in the training vocabulary are supported.",
+        ])
+    if dataset["predictionTarget"] == "first_swap_opportunity":
+        metadata["limitations"].append(
+            "Predicts the first response at the candidate's first swap opportunity, not whole-level completion.")
+    if not metadata["trainingSummary"]["validationLearners"] or not metadata["trainingSummary"]["testLearners"]:
+        metadata["limitations"].append("No independent validation and/or test learners in the source dataset.")
+    if history_scope is not None:
+        if history_scope not in {"minigame", "all_verified_bubble"} or observations_path is None:
+            raise ValueError("Declared history scope requires the original observations")
+        if dataset["encodingVersion"] != "bubble-board-v1":
+            raise ValueError("Bubble history scope requires a Bubble dataset")
+        raw = observations_path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != dataset["observationsSha256"]:
+            raise ValueError("Observations changed since dataset preparation")
+        observations = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+        counts = Counter(row.get("activity") for row in observations)
+        if (not counts or not set(counts).issubset({"minigame", "supplementary"})
+                or history_scope == "minigame" and set(counts) != {"minigame"}):
+            raise ValueError("History scope does not cover the source observations")
+        metadata.update(historyScope=history_scope, sourceActivityCounts=dict(counts))
+    return metadata
 
 
 def feed_for(history, candidates, vocab, sequence_length=200):
@@ -39,6 +76,8 @@ def main():
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--catalog", type=Path, default=Path(__file__).with_name("bubble-candidates.json"))
+    parser.add_argument("--observations", type=Path, help="Original hash-bound observations for a declared history scope")
+    parser.add_argument("--history-scope", choices=("minigame", "all_verified_bubble"))
     parser.add_argument("--experimental", action="store_true", required=True)
     args = parser.parse_args()
     run = read(args.experiment / "run.json")
@@ -56,6 +95,7 @@ def main():
     vocab = read(args.dataset / "vocab.json")
     config = read(args.experiment / "model-config.json")
     dataset = read(args.dataset / "dataset.json")
+    metadata = serving_metadata(run, dataset, args.observations, args.history_scope)
     catalog = read(args.catalog)
     if (catalog.get("encodingVersion") != dataset.get("encodingVersion")
             or catalog.get("predictionTarget", "first_swap_opportunity" if dataset.get("encodingVersion") == "bubble-board-v1" else None)
@@ -114,9 +154,15 @@ def main():
                 if selected(expected) != selected(actual):
                     raise ValueError("Target Correctness selection differs after export")
                 cases.append(dict(historyLength=length, candidates=count))
+    model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
     evidence = dict(status="passed", scope="technical export validation only; quality evaluation deferred",
                     checkpointSha256=run["checkpointSha256"], maxProbabilityError=max(errors),
-                    cases=cases, currentResponseInvariant=True, targetCorrectnessSelectionParity=True)
+                    modelSha256=model_hash, sourceArchiveSha256=ARCHIVE_SHA,
+                    datasetFilesSha256=run["datasetFilesSha256"],
+                    catalogSha256=hashlib.sha256(args.catalog.read_bytes()).hexdigest(),
+                    probabilityTolerance=TOLERANCE, candidatesInTrainVocab=len(candidates),
+                    cases=cases, currentResponseInvariant=True, targetCorrectnessSelectionParity=True,
+                    **metadata)
     evidence_path = args.output / "technical-validation.json"
     evidence_path.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     manifest = dict(schemaVersion=1, architecture="simplekt", deploymentMode="experimental",
@@ -124,11 +170,12 @@ def main():
                     predictionTarget=dataset["predictionTarget"], encodingVersion=dataset["encodingVersion"],
                     lessonIds=sorted({row["lessonId"] for row in candidates if row.get("lessonId")}),
                     sequenceLength=dataset["sequenceLength"], modelFile=model_path.name,
-                    modelSha256=hashlib.sha256(model_path.read_bytes()).hexdigest(),
+                    modelSha256=model_hash,
                     outputName="probabilities", questionVocab=vocab["questionVocab"], kcVocab=vocab["kcVocab"],
                     validation=dict(status="deferred", evidence=""),
                     technicalValidation=dict(status="passed", evidence=evidence_path.name,
-                                             evidenceSha256=hashlib.sha256(evidence_path.read_bytes()).hexdigest()))
+                                             evidenceSha256=hashlib.sha256(evidence_path.read_bytes()).hexdigest()),
+                    **metadata)
     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(evidence, indent=2))
 

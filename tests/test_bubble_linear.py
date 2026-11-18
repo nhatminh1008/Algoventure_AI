@@ -140,6 +140,7 @@ class BubbleLinearTests(unittest.TestCase):
             result = client.post('/v1/recommendations',json=body)
             self.assertEqual(200,result.status_code)
             self.assertEqual('ready',result.json()['status'])
+            self.assertEqual(serving.ARCHITECTURE,result.json()['modelArchitecture'])
             self.assertEqual('experimental_target_correctness',result.json()['reasonCode'])
             health = client.get('/health').json()
             self.assertTrue(health['experimental'])

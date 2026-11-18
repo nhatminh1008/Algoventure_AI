@@ -3,6 +3,62 @@
 Model thích nghi + Target Correctness (mục tiêu 0.70). Spring Boot gọi dịch vụ nội bộ;
 Unity/Learner tiếp tục xác thực qua JWT Bearer của backend.
 
+## Cấu hình được chọn simpleKT và TC 70%
+
+`scripts/start-ai.ps1 -Experimental` dùng manifest
+`.runtime/ai-research/game-simplekt-v2-serving/manifest.json`. Model có kiến trúc
+`simplekt`, chạy ONNX Runtime; policy chọn bài có xác suất trả lời đúng gần
+`0.70` nhất. Bản logistic Bubble bên dưới là thí nghiệm đối chứng, không phải
+model mặc định cho cấu hình này.
+
+```powershell
+# Từ thư mục AlgoVenture_AI, chạy ngầm và ghi log/PID vào .runtime.
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-ai.ps1 -Experimental -Background
+Invoke-RestMethod http://127.0.0.1:8000/health
+```
+
+`-Background` chờ AI nạp được model đã cấu hình rồi báo sẵn sàng. PID và đường dẫn log nằm trong `.runtime/active-ai-service.json`. Gọi lại cùng cấu hình sẽ giữ nguyên tiến trình AI đang khỏe.
+
+Backend cần các giá trị sau trong `.env`, rồi khởi động lại sau khi build:
+
+```properties
+AI_SERVICE_URL=http://127.0.0.1:8000
+AI_EXPECTED_MODEL_ARCHITECTURE=simplekt
+AI_BUBBLE_FEATURE_MODEL_ENABLED=false
+AI_BUBBLE_HISTORY_SCOPE=minigame
+```
+
+Health phải có `models[].architecture: simplekt`, `inferenceReady: true`,
+`policyVersion: target-correctness-v1:0.70` và `targetCorrectness: 0.70`.
+Backend kiểm tra kiến trúc và policy trước khi nhận đề xuất. Request dùng
+`historyScope: minigame`: các câu trả lời đầu tiên được server chấm trong
+minigame Bubble, theo đúng phạm vi dữ liệu huấn luyện. Request gửi snapshot
+`before` và hash bàn chơi cho cả lịch sử lẫn bài ứng viên; AI kiểm tra hash rồi
+chuyển thành loại câu hỏi `bubble-task-type-v1` đã huấn luyện. Mảng ngẫu nhiên
+mới có cùng cấu trúc được dùng mà không gán nhầm mã câu hỏi hoặc tạo embedding giả.
+
+Artifact mới đã huấn luyện simpleKT trên 19 learner (557 quan sát), chọn checkpoint
+bằng validation của 4 learner qua ba seed cố định; kiểm tra hồi cứu trên 3 learner
+và kiểm tra riêng learner mới. Bộ public-dataset research được giữ nguyên.
+`deploymentPurpose: experimental_game_training`, `qualityValidated: false`:
+mẫu game còn nhỏ và kết quả learner mới chưa tốt hơn baseline, nên chưa công bố
+chất lượng thích nghi được xác nhận. Xem kết quả và lệnh tái tạo trong
+[research/GAME_SIMPLEKT_V2.md](research/GAME_SIMPLEKT_V2.md); trọng số không được commit.
+
+Trong Unity, mở **Thông báo → Bài luyện bổ trợ · AI**. Có thể xem dữ liệu luyện tập,
+yêu cầu đề xuất và mở bài được chọn; lượt chơi giữ `exerciseId`/`recommendationId`.
+Người mới cần chơi minigame Bubble trước; nút vào minigame và các bài tự luyện có
+sẵn trong màn hình này. Bài tự luyện vẫn được ghi nhận nhưng không thay cho lịch
+sử minigame của model. Thống kê đúng/sai quan sát và xác suất dự đoán được hiển thị
+riêng, không gọi chúng là phần trăm thành thạo đã được chứng minh.
+
+Phạm vi hiện tại là xác suất đúng ở cơ hội đổi chỗ đầu tiên của bài Bubble.
+Không diễn giải thành xác suất qua cả màn, mức thành thạo toàn môn, hoặc độ
+chính xác 70% của model. Ba bài đang mở có 5/7/8 giá trị khác nhau, đúng miền
+dữ liệu. Bài cũ được giữ để đọc lịch sử/lượt chơi đã lưu, nhưng không đưa vào
+ngân hàng đề xuất mới. Chưa có model hoàn thành màn Thường/Khó hoặc model cho
+thuật toán khác; các luồng đó tiếp tục trả trạng thái/quy tắc phù hợp.
+
 ## Trạng thái triển khai
 
 - API hỗ trợ định tuyến nhiều artifact bằng registry, theo `lessonId`,
@@ -18,8 +74,8 @@ Unity/Learner tiếp tục xác thực qua JWT Bearer của backend.
 - **Chưa có artifact simpleKT đã đánh giá chất lượng cho kỹ năng Bubble.** Không tự gắn
   các số KC của CSEDM/ASSIST vào `bubble.next_swap.v1`. Dịch vụ trả
   `model_not_ready` và không tạo xác suất hoặc bài đề xuất giả.
-- Có **chế độ dev thử nghiệm** chạy checkpoint Bubble qua ONNX. Chỉ bật bằng
-  opt-in riêng, hiển thị nhãn AI thử nghiệm trong Game; đánh giá chất lượng vẫn hoãn.
+- Có **chế độ thử nghiệm** chạy checkpoint Bubble qua ONNX, đã đánh giá hồi cứu
+  và learner mới nhưng chưa đủ bằng chứng chất lượng; Game hiển thị nhãn AI thử nghiệm.
 - Các bài hiện tại là biến thể minigame Bubble dùng cùng engine/recorder. Chưa có
   dạng bài bổ trợ viết code, câu hỏi độ phức tạp hoặc sinh nội dung tự do.
 
@@ -64,7 +120,7 @@ bằng chứng đánh giá chia theo người học. Cần cả kết quả hoà
 ở Thường và Khó trong tập đánh giá. Model chỉ nạp khi bật thử nghiệm.
 Artifact dự đoán bước đổi chỗ có mục tiêu khác và không dùng cho endpoint này.
 
-### Model Bubble từ log minigame (2026-11-17)
+### Thí nghiệm đối chứng logistic Bubble từ log minigame (2026-11-17)
 
 Model thử nghiệm mới là **logistic regression C=1**, dùng 29 đặc trưng bàn chơi
 và 6 đặc trưng từ các câu trả lời trước đó. Model được chọn bằng validation BCE;
@@ -75,10 +131,12 @@ không phải checkpoint simpleKT cũ. Xem số liệu và giới hạn đánh g
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-ai.ps1 -Manifest .\.runtime\ai-research\bubble-serving-20261117\manifest.json -Experimental
 ```
 
-Trong `.env` của Backend, đặt hai dòng sau rồi khởi động lại Backend đã build:
+Chỉ khi chủ động chạy đối chứng logistic, đặt ba dòng sau trong `.env` Backend
+rồi khởi động lại Backend đã build. Khi quay lại simpleKT, dùng cấu hình ở đầu tài liệu.
 
 ```properties
 AI_SERVICE_URL=http://127.0.0.1:8000
+AI_EXPECTED_MODEL_ARCHITECTURE=bubble-logistic-features-v1
 AI_BUBBLE_FEATURE_MODEL_ENABLED=true
 ```
 
@@ -144,7 +202,7 @@ DB test; ghép hai entry với ID khác nhau vào registry test.
 Đặt `AI_TEST_ALLGAME_REGISTRY` khi chạy unittest để chạy 34 trường hợp HTTP/ONNX
 trong FastAPI TestClient; `AI_TEST_MANIFEST` chạy kiểm thử artifact Bubble thật.
 
-### Chế độ dev thử nghiệm đã nối Game
+### Chế độ dev thử nghiệm qua Backend
 
 Chạy hai terminal từ thư mục gốc của từng repo:
 
@@ -157,12 +215,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-backend.ps1 
 
 Sau khi sửa Java, chạy `.\mvnw.cmd package` bằng JDK 21 trong repo [AlgoVenture_Backend](../AlgoVenture_Backend/README.md) để build lại JAR, với PostgreSQL test riêng theo hướng dẫn của Backend.
 Trên Windows, dừng backend cũ trước bước package để tránh jar bị khóa.
-Mở Unity theo [README Unity](../AlgoVenture_Unity/README.md), kết nối Backend ở `http://127.0.0.1:8081` và dùng luồng luyện bổ trợ của client.
-Tài khoản chưa có history phù hợp cần luyện một bài trong thư viện trước.
+Unity kết nối Backend ở `http://127.0.0.1:8081`; mở Thông báo rồi chọn Bài luyện
+bổ trợ · AI. Tài khoản chưa có history phù hợp được hướng dẫn chơi minigame Bubble.
 
-Artifact dev nằm tại `.runtime/ai-research/game-artifact/manifest.json`, không
-commit trọng số. Nếu clone mới/chưa có artifact, làm theo lệnh export ở
-[research/README.md](research/README.md). Health AI trả `experimental_ready`.
+Artifact dev nằm tại `.runtime/ai-research/game-simplekt-v2-serving/manifest.json`, không
+commit trọng số. Nếu clone mới/chưa có artifact, xem lệnh export và yêu cầu
+checkpoint ở [research/GAME_SIMPLEKT_V2.md](research/GAME_SIMPLEKT_V2.md).
+Health AI trả `experimental_ready`.
 
 Manifest dev dùng `deploymentMode: experimental`, `validation.status: deferred`,
 kèm báo cáo kiểm tra kỹ thuật và hash. Loader chỉ nhận khi

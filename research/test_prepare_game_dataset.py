@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import unittest
 
-from prepare_game_dataset import candidate_questions, learner_split, prepare
+from prepare_game_dataset import candidate_questions, collection_catalog, learner_split, prepare
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = Path(os.environ.get("ALGOVENTURE_BACKEND_ROOT", ROOT.parent / "AlgoVenture_Backend"))
@@ -71,19 +71,29 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual(report["predictionTarget"], "next_action")
         self.assertEqual(report["encodingVersion"], "game-state-v1")
 
-    def test_candidate_snapshot_matches_backend_catalog(self):
+    def test_candidate_snapshot_matches_legacy_backend_exercises(self):
         catalog_source = BACKEND / "src/main/java/edu/algoventure/service/impl/PracticeCatalogServiceImpl.java"
         if not catalog_source.is_file():
             self.skipTest("Backend checkout is unavailable; set ALGOVENTURE_BACKEND_ROOT")
         source = catalog_source.read_text(encoding="utf-8")
         records = re.findall(r'new Exercise\("([^\"]+)".*?List\.of\(([^)]+)\)\)', source, re.S)
         actual = {name: [int(v.strip()) for v in values.split(",")] for name, values in records}
-        self.assertEqual(actual, {e["id"]: e["input"] for e in CATALOG["exercises"]})
+        self.assertEqual({e["id"]: actual[e["id"]] for e in CATALOG["exercises"]},
+                         {e["id"]: e["input"] for e in CATALOG["exercises"]})
         for e in candidate_questions(CATALOG):
             self.assertTrue(e["questionId"].startswith("bubble-board-v1:"))
         shifted = dict(CATALOG, exercises=[dict(id="skip", kcId="bubble.next_swap.v1", input=[1, 3, 2])])
         canonical = hashlib.sha256(b"1,3,2|1|2|1").hexdigest()
         self.assertEqual(candidate_questions(shifted)[0]["questionId"], "bubble-board-v1:" + canonical)
+
+    def test_collection_catalog_covers_the_server_question_id(self):
+        catalog = collection_catalog()
+        decisions = candidate_questions(catalog)
+        self.assertEqual(len({decision["lessonId"] for decision in decisions}), 8)
+        self.assertEqual(len(set(decision["questionId"] for decision in decisions)), len(decisions))
+        expected = "game-state-v1:4745299103351a8b5dcc11025e21a8edd91bb9037baa801515a2de4e83d8bc93"
+        self.assertIn((expected, "queue-mixed.next_action.v1"),
+                      {(decision["questionId"], decision["kcId"]) for decision in decisions})
 
     def test_mixed_contract_export_is_partitioned_without_dropping_provenance(self):
         generic = dict(schemaVersion=1, encodingVersion="game-state-v1", predictionTarget="next_action",

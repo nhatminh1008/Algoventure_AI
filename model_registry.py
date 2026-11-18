@@ -127,6 +127,9 @@ class ModelRegistry:
                                        if model.encoding == "bubble-board-v1" else None))
                                    for lesson in model.lessons],
                                architecture=manifest.get("architecture"),
+                               deploymentPurpose=manifest.get("deploymentPurpose"),
+                               trainingSummary=manifest.get("trainingSummary"),
+                               questionEncodingVersion=manifest.get("questionEncodingVersion"),
                                historyScope=manifest.get("historyScope"),
                                featureCount=manifest.get("featureCount"),
                                questionVocabSize=len(manifest.get("questionVocab", {})),
@@ -154,4 +157,13 @@ class ModelRegistry:
         result = matching[0].tutor.recommend(history, candidates, prediction_target=prediction_target,
                                              encoding_version=encoding_version, lesson_id=lesson_id,
                                              history_scope=history_scope)
+        if result.get("status") == "ready":
+            tutor = matching[0].tutor
+            manifest = tutor.manifest
+            result = {**result, "modelArchitecture": manifest.get("architecture"),
+                      "experimental": tutor.experimental,
+                      "qualityValidated": bool(not tutor.experimental and not tutor.test_only
+                                               and manifest.get("validation", {}).get("status") == "passed"),
+                      "deploymentPurpose": manifest.get("deploymentPurpose"),
+                      "questionEncodingVersion": manifest.get("questionEncodingVersion")}
         return {**result, "lessonId": lesson_id, "modelId": matching[0].id}
