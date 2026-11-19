@@ -84,6 +84,21 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(1, report["excludedObservations"]["not_server_graded"])
         self.assertEqual(1, report["excludedObservations"]["not_first_response"])
 
+    def test_collection_ordering_projects_the_board_before_the_action(self):
+        row = self.row()
+        row["metadata"].update(engineVersion="gameplay-v1", lessonId="stack-mixed", difficulty="hard")
+        row["evaluation"] = dict(
+            firstResponse=True, correct=False, serverVerified=True, inputVerified=True,
+            inputProvenance="server_challenge", lessonId="stack-mixed", kcId="stack-mixed.next_action.v1",
+            encodingVersion="game-state-v1", predictionTarget="next_action", questionId="game-state-v1:" + "a" * 64,
+            inputSnapshot=dict(sortOrder="descending", input=list(range(8)), cards=[0, 2, 4]))
+        observations, _ = transform_all([row], b"key")
+        result = observations[0]
+        self.assertEqual(result["mixedOrdering"], dict(sortOrder="descending", deckSize=8, cardsInPlay=3))
+        self.assertEqual(result["questionId"], row["evaluation"]["questionId"])
+        self.assertEqual(result["response"], 0)
+        self.assertNotIn("inputSnapshot", result)
+
 
 if __name__ == "__main__":
     unittest.main()

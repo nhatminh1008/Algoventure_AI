@@ -48,6 +48,8 @@ def main():
     if not 1 <= args.epochs <= 100 or args.max_steps < 0:
         raise ValueError("Invalid training limits")
     dataset = load_json(args.dataset / "dataset.json")
+    if dataset.get("qaSmoke"):
+        raise ValueError("QA smoke datasets are for pipeline validation only")
     vocab = load_json(args.dataset / "vocab.json")
     if (dataset.get("schemaVersion") != 1 or not isinstance(dataset.get("encodingVersion"), str)
             or not dataset["encodingVersion"] or not isinstance(dataset.get("predictionTarget"), str)

@@ -5,14 +5,18 @@ import argparse
 from collections import Counter, defaultdict
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 
 from export_game_observations import question_id
+from game_training_catalog import (BUBBLE_CONTRACT, DECK_SIZES, MIXED_LESSONS, ORDERS, SOURCE_ENCODING, TARGET,
+                                   TRAINING_ENCODING, curriculum_lessons, game_catalog, task_type)
 
 KC = "bubble.next_swap.v1"
 SPLITS = ("train", "validation", "test")
 IDENTIFIER = re.compile(r"[a-z][a-z0-9._-]*")
+BUBBLE_CATALOG = Path(__file__).with_name("bubble-candidates.json")
 
 
 def learner_split(seed, learner_id):
@@ -21,7 +25,7 @@ def learner_split(seed, learner_id):
     return "train" if bucket < 6 else "validation" if bucket < 8 else "test"
 
 
-def validate_rows(rows, encoding_version):
+def validate_rows(rows, encoding_version, *, qa_smoke=False):
     seen, previous = set(), {}
     for row in rows:
         if (not isinstance(row.get("learnerId"), str) or not row["learnerId"]
@@ -32,7 +36,7 @@ def validate_rows(rows, encoding_version):
                 or not re.fullmatch(re.escape(encoding_version) + r":[0-9a-f]{64}", row.get("questionId", ""))
                 or row.get("activity") not in ("minigame", "supplementary")
                 or row.get("source") not in ("map", "classroom")
-                or row.get("isQa") is not False
+                or row.get("isQa") is not qa_smoke
                 or (encoding_version != "bubble-board-v1" and row.get("serverVerified") is not True)
                 or (row["activity"] == "supplementary" and not row.get("exerciseId"))):
             raise ValueError("Invalid observation or QA data included")
@@ -73,39 +77,15 @@ def candidate_questions(catalog):
         lesson = exercise.get("lessonId", "bubble" if encoding == "bubble-board-v1" else None)
         if lesson is not None and (not isinstance(lesson, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,49}", lesson)):
             raise ValueError("Invalid candidate lesson ID")
-        result.append(dict(id=exercise["id"], questionId=qid, kcId=kc, lessonId=lesson))
+        candidate = dict(id=exercise["id"], questionId=qid, kcId=kc, lessonId=lesson)
+        candidate.update({key: exercise[key] for key in ("difficulty", "sortOrder", "cardsInPlay") if key in exercise})
+        result.append(candidate)
     if not result or len({r["id"] for r in result}) != len(result):
         raise ValueError("Empty or duplicate catalog")
     return result
 
 
-def collection_catalog():
-    """Reference decisions for the server's versioned Stack and Queue rules."""
-    encoding = "game-state-v1"
-    exercises = []
-
-    def add(lesson, **decision):
-        descriptor = dict(lessonId=lesson, stage=1, collectionRulesVersion=1, **decision)
-        digest = hashlib.sha256(json.dumps(descriptor, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        exercises.append(dict(id=f"{lesson}-{len(exercises) + 1}", lessonId=lesson,
-                              questionId=f"{encoding}:{digest}", kcId=lesson + ".next_action.v1"))
-
-    for lesson in ("stack-push", "stack-pop", "stack-peek", "queue-enqueue", "queue-dequeue", "queue-peek"):
-        for size in (range(2, 9) if lesson.startswith("stack-") else (4,)):
-            for step in range(1 if lesson.endswith("-peek") else size):
-                add(lesson, inputSize=size, step=step)
-    for lesson in ("stack-mixed", "queue-mixed"):
-        for difficulty, steps in (("easy", 3), ("medium", 5), ("hard", 12)):
-            for step in range(steps):
-                if difficulty == "hard" and step % 4 in (1, 2):
-                    for even in (False, True):
-                        add(lesson, difficulty=difficulty, step=step, inspectedEven=even)
-                else:
-                    add(lesson, difficulty=difficulty, step=step)
-    return dict(schemaVersion=1, encodingVersion=encoding, predictionTarget="next_action", exercises=exercises)
-
-
-def prepare(rows, catalog, seed=42, sequence_length=200):
+def prepare(rows, catalog, seed=42, sequence_length=200, *, qa_smoke=False):
     if not 2 <= sequence_length <= 200:
         raise ValueError("Sequence length must be 2..200")
     candidates = candidate_questions(catalog)
@@ -116,7 +96,7 @@ def prepare(rows, catalog, seed=42, sequence_length=200):
     all_rows = rows
     rows = [r for r in rows if r.get("encodingVersion", encoding) == encoding
             and r.get("predictionTarget", target) == target]
-    validate_rows(rows, encoding)
+    validate_rows(rows, encoding, qa_smoke=qa_smoke)
     grouped = defaultdict(list)
     for row in rows:
         grouped[row["learnerId"]].append(row)
@@ -160,6 +140,7 @@ def prepare(rows, catalog, seed=42, sequence_length=200):
                   splitSeed=seed, splitMethod="learner-disjoint stable hash bucket; approximately 60/20/20",
                   splits={split: {**dict(counts[split]), "sequences": len(sequences[split])} for split in SPLITS},
                   candidateCoverage=coverage, datasetPrepared=bool(sequences["train"]),
+                  qaSmoke=qa_smoke,
                   excludedOtherContracts=len(all_rows) - len(rows),
                   inputProvenanceCounts=dict(Counter(r.get("inputProvenance", "not_recorded") for r in rows)),
                   evaluationDeferred=True, deploymentReady=False,
@@ -184,41 +165,113 @@ def prepare(rows, catalog, seed=42, sequence_length=200):
     return sequences, vocab, assignment, report
 
 
+def select_training_rows(rows, lessons, *, qa_smoke=False):
+    selected, excluded = defaultdict(list), Counter()
+    scope = set(lessons)
+    for row in rows:
+        lesson = row.get("lessonId")
+        if lesson not in scope:
+            excluded["lesson_out_of_scope"] += 1
+            continue
+        if row.get("isQa") is not qa_smoke:
+            excluded["qa_out_of_scope"] += 1
+            continue
+        if (row.get("serverVerified") is not True or row.get("inputVerified") is not True
+                or row.get("inputProvenance") != "server_challenge"):
+            excluded["input_not_server_verified"] += 1
+            continue
+        contract = BUBBLE_CONTRACT if lesson == "bubble" else (SOURCE_ENCODING, TARGET)
+        kc_id = KC if lesson == "bubble" else f"{lesson}.next_action.v1"
+        question = row.get("questionId")
+        if ((row.get("encodingVersion"), row.get("predictionTarget")) != contract or row.get("kcId") != kc_id
+                or not isinstance(question, str) or not re.fullmatch(re.escape(contract[0]) + r":[0-9a-f]{64}", question)):
+            excluded["unsupported_contract"] += 1
+            continue
+        if lesson == "bubble":
+            selected[BUBBLE_CONTRACT].append(row)
+            continue
+        entry, reason = task_type(row)
+        if reason is not None:
+            excluded[reason] += 1
+            continue
+        selected[(TRAINING_ENCODING, TARGET)].append(
+            {**row, "encodingVersion": TRAINING_ENCODING, "questionId": entry["questionId"]})
+    return selected, dict(excluded)
+
+
+def write_dataset(output, observations, catalog_raw, args, observations_hash, excluded=None):
+    catalog = json.loads(catalog_raw)
+    sequences, vocab, assignment, report = prepare(
+        observations, catalog, args.seed, args.sequence_length, qa_smoke=args.qa_smoke)
+    report["observationsSha256"] = observations_hash
+    report["catalogSha256"] = hashlib.sha256(catalog_raw).hexdigest()
+    if excluded is not None:
+        report["excludedObservations"] = excluded
+    if catalog["encodingVersion"] == TRAINING_ENCODING and (args.all_lessons or args.collections):
+        mixed = Counter((row["lessonId"], row["difficulty"], row["mixedOrdering"]["sortOrder"])
+                        for row in observations if row["lessonId"] in MIXED_LESSONS)
+        lessons = sorted({e["lessonId"] for e in catalog["exercises"]} & MIXED_LESSONS)
+        report["mixedOrderingCoverage"] = [
+            dict(lessonId=lesson, difficulty=difficulty, sortOrder=order, observations=mixed[lesson, difficulty, order])
+            for lesson in lessons for difficulty in DECK_SIZES for order in ORDERS
+        ]
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "catalog.json").write_bytes(catalog_raw)
+    for split, records in sequences.items():
+        (output / f"{split}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    for name, obj in (("vocab.json", vocab), ("learner-splits.json", assignment), ("dataset.json", report)):
+        (output / name).write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--observations", type=Path, required=True)
     catalog_option = parser.add_mutually_exclusive_group()
     catalog_option.add_argument("--catalog", type=Path)
     catalog_option.add_argument("--collections", action="store_true",
-                                help="Prepare server-issued Stack and Queue decisions")
+                                help="Prepare server-issued Stack and Queue decisions using game task types")
+    catalog_option.add_argument("--all-lessons", action="store_true",
+                                help="Prepare server-issued observations from the entire backend curriculum")
+    parser.add_argument("--curriculum", type=Path, help="Backend curriculum.json used by --all-lessons or --collections")
+    parser.add_argument("--qa-smoke", action="store_true", help="Prepare an isolated dataset from QA logs for pipeline checks")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--sequence-length", type=int, default=200)
     args = parser.parse_args()
+    curriculum_mode = args.all_lessons or args.collections
+    if (args.curriculum or args.qa_smoke) and not curriculum_mode:
+        parser.error("--curriculum and --qa-smoke require --all-lessons or --collections")
     raw = args.observations.read_bytes()
     rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+    observations_hash = hashlib.sha256(raw).hexdigest()
+    if not curriculum_mode:
+        report = write_dataset(args.output, rows, (args.catalog or BUBBLE_CATALOG).read_bytes(), args, observations_hash)
+        print(json.dumps(report, indent=2))
+        return
+
+    backend = Path(os.environ.get("ALGOVENTURE_BACKEND_ROOT", Path(__file__).resolve().parents[2] / "AlgoVenture_Backend"))
+    lessons = curriculum_lessons(args.curriculum or backend / "src/main/resources/curriculum.json",
+                                 collections_only=args.collections)
+    selected, excluded = select_training_rows(rows, lessons, qa_smoke=args.qa_smoke)
+    game_contract = TRAINING_ENCODING, TARGET
+    game_catalog_bytes = (json.dumps(game_catalog(lessons), indent=2) + "\n").encode()
     if args.collections:
-        catalog = collection_catalog()
-        catalog_raw = (json.dumps(catalog, indent=2) + "\n").encode()
-        allowed = {(row["lessonId"], row["kcId"], row["questionId"]) for row in catalog["exercises"]}
-        selected = [row for row in rows if row.get("inputVerified") is True
-                    and row.get("inputProvenance") == "server_challenge"
-                    and (row.get("lessonId"), row.get("kcId"), row.get("questionId")) in allowed]
+        report = write_dataset(args.output, selected[game_contract], game_catalog_bytes, args, observations_hash, excluded)
     else:
-        catalog_raw = (args.catalog or Path(__file__).with_name("bubble-candidates.json")).read_bytes()
-        catalog, selected = json.loads(catalog_raw), rows
-    sequences, vocab, assignment, report = prepare(selected, catalog, args.seed, args.sequence_length)
-    if args.collections:
-        report["excludedOutsideCollectionCatalog"] = len(rows) - len(selected)
-    report["observationsSha256"] = hashlib.sha256(raw).hexdigest()
-    report["catalogSha256"] = hashlib.sha256(catalog_raw).hexdigest()
-    args.output.mkdir(parents=True, exist_ok=True)
-    if args.collections:
-        (args.output / "catalog.json").write_bytes(catalog_raw)
-    for split, records in sequences.items():
-        (args.output / f"{split}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
-    for name, obj in (("vocab.json", vocab), ("learner-splits.json", assignment), ("dataset.json", report)):
-        (args.output / name).write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
+        contracts, coverage = [], []
+        for contract, catalog in ((BUBBLE_CONTRACT, BUBBLE_CATALOG.read_bytes()), (game_contract, game_catalog_bytes)):
+            folder = "--".join(contract)
+            dataset = write_dataset(args.output / folder, selected[contract], catalog, args, observations_hash)
+            coverage.extend(dataset["lessonCoverage"])
+            contracts.append(dict(path=folder, encodingVersion=contract[0], predictionTarget=contract[1],
+                                  observations=len(selected[contract]), datasetPrepared=dataset["datasetPrepared"]))
+        report = dict(schemaVersion=1, qaSmoke=args.qa_smoke, lessonCount=len(lessons),
+                      observations=sum(item["observations"] for item in contracts),
+                      observationsSha256=observations_hash, excludedObservations=excluded,
+                      lessonCoverage=sorted(coverage, key=lambda item: item["lessonId"]), contracts=contracts,
+                      deploymentReady=False)
+        (args.output / "dataset.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
 
 

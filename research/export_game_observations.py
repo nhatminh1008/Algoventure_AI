@@ -14,6 +14,8 @@ import re
 import secrets
 import subprocess
 
+from game_training_catalog import MIXED_LESSONS, collection_context
+
 QUERY = """
 SELECT json_build_object(
  'userId',a.user_id,'attemptId',a.client_attempt_id,'lessonId',a.lesson_id,
@@ -66,7 +68,7 @@ def transform(rows, key, include_qa=False, *, encoding_version="bubble-board-v1"
         qid = question_id(e["before"]) if bubble else e.get("questionId")
         if not isinstance(qid, str) or not re.fullmatch(re.escape(encoding_version) + r":[0-9a-f]{64}", qid):
             raise ValueError("Incompatible question ID")
-        observations.append(dict(
+        observation = dict(
             learnerId=pseudonym("learner", row["userId"]),
             attemptId=pseudonym("attempt", row["attemptId"]),
             sequence=row["sequence"], questionId=qid,
@@ -78,7 +80,12 @@ def transform(rows, key, include_qa=False, *, encoding_version="bubble-board-v1"
             encodingVersion=encoding_version, predictionTarget=prediction_target,
             serverVerified=True,
             inputVerified=e.get("inputVerified"),
-            inputProvenance=e.get("inputProvenance") or ("legacy_bubble_trace" if bubble else "not_recorded")))
+            inputProvenance=e.get("inputProvenance") or ("legacy_bubble_trace" if bubble else "not_recorded"))
+        if not bubble and observation["lessonId"] in MIXED_LESSONS:
+            context = collection_context(e.get("inputSnapshot"))
+            if context is not None:
+                observation["mixedOrdering"] = context
+        observations.append(observation)
     counts = Counter(o["activity"] for o in observations)
     report = dict(schemaVersion=1, encodingVersion=encoding_version,
                   predictionTarget=prediction_target, observations=len(observations),

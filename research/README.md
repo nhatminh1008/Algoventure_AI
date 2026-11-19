@@ -328,24 +328,37 @@ canonical encoder; không ánh xạ tùy ý về KC hoặc question của Bubble
 Các test generic dùng dữ liệu dựng để kiểm tra pipeline. Chúng không phải model
 graph/array/linked đã huấn luyện và không chứng minh chất lượng dự đoán.
 
-## Huấn luyện Stack và Queue
+## Dataset và huấn luyện cho các bài trên map
 
-Unity gửi log của sáu bài thao tác và hai màn tổng hợp khi người chơi đăng nhập.
-Backend chấm lại từng thao tác bằng đề đã cấp. Mỗi quyết định xuất tối đa một
-câu trả lời đầu tiên. Các màn tổng hợp gom các quyết định tương đương giữa các
-bộ thẻ xáo khác nhau. Ở mức Khó, loại quyết định chỉ dùng tính chẵn lẻ sau Peek.
+`--all-lessons` lấy danh sách bài trực tiếp từ curriculum của Backend. Dataset
+dùng phản hồi đầu tiên đã được Backend chấm trên đề Backend cấp. Người chơi
+cần đăng nhập để gửi log của các lượt này. Giữ cùng thư mục export giữa các
+lần xuất để dùng lại khóa mã hóa định danh và giữ ổn định tập của mỗi người.
+
+Bubble dùng contract `bubble-board-v1` và mục tiêu `first_swap_opportunity`.
+Các bài còn lại dùng `game-task-v1` cho huấn luyện offline, với mục tiêu dự đoán
+tính đúng của phản hồi tiếp theo. Loại câu hỏi dùng bài và độ khó. Riêng Stack
+và Queue Tổng hợp, loại câu hỏi dùng thêm chiều xếp và số thẻ đang ở trên bàn
+trước thao tác. Dễ, Vừa, Khó dùng lần lượt 4, 6, 8 thẻ. Log Tổng hợp theo luật
+cũ được thống kê trong `legacy_mixed_rule`. Nhãn của hai bài Tổng hợp cho biết
+thao tác có hợp lệ theo luật Stack/Queue, phù hợp với mục tiêu dự đoán tính hợp lệ.
+Chạy lại exporter từ DB để bổ sung thông tin bàn xếp vào các bản export cũ.
 
 Từ thư mục AI, dùng cấu hình kết nối `PG*` của database chứa log và môi trường
-Python nghiên cứu hiện có. `$pinnedArchive` là đường dẫn tới archive simpleKT
-dùng ở các lần huấn luyện trước.
+Python nghiên cứu hiện có. `$pinnedArchive` trỏ đến archive simpleKT đã ghim.
 
 ```powershell
-python research/export_game_observations.py --all-contracts --curriculum ../AlgoVenture_Backend/src/main/resources/curriculum.json --output .runtime/collection-export
-python research/prepare_game_dataset.py --collections --observations .runtime/collection-export/contracts/game-state-v1--next_action/observations.jsonl --output .runtime/collection-dataset
-python research/train_game_simplekt.py --dataset .runtime/collection-dataset --archive $pinnedArchive --output .runtime/collection-training --epochs 5 --experimental
+python research/export_game_observations.py --all-contracts --curriculum ../AlgoVenture_Backend/src/main/resources/curriculum.json --output .runtime/map-export
+python research/prepare_game_dataset.py --all-lessons --observations .runtime/map-export/observations.jsonl --output .runtime/map-datasets
+python research/train_game_simplekt.py --dataset .runtime/map-datasets/game-task-v1--next_action --archive $pinnedArchive --output .runtime/map-game-training --epochs 5 --experimental
 ```
 
-`--collections` dùng các quyết định có đề do Backend cấp và mã câu hỏi
-Stack/Queue hiện hành. `dataset.json` báo độ phủ theo bài và theo tập người học.
-Kết quả huấn luyện là checkpoint thử nghiệm. Chất lượng cần được đánh giá trên
-tập người học giữ riêng trước khi đăng ký model cho API.
+Thư mục Bubble là `bubble-board-v1--first_swap_opportunity`. Mỗi thư mục có
+catalog, các tập theo người học và `dataset.json`. File `dataset.json` ở ngoài
+tổng hợp độ phủ toàn map. Chọn `--collections` để tạo một dataset với tám bài
+Stack và Queue. Có thể chỉ định đường dẫn curriculum bằng `--curriculum`.
+
+Để kiểm thử từ DB QA, dùng `--include-qa` khi export và `--qa-smoke` khi chuẩn
+bị dataset trong một thư mục riêng. Trainer từ chối dataset có cờ QA.
+Huấn luyện thử cần chuỗi ở cả train và validation. Đánh giá checkpoint trên
+người học giữ riêng trước khi dùng trong API.
