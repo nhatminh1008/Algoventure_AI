@@ -2,6 +2,8 @@ import hashlib
 import unittest
 
 from export_game_observations import question_id, transform, transform_all
+from game_training_catalog import BUBBLE_CONTRACT, BUBBLE_DESCENDING_CONTRACT
+from prepare_game_dataset import select_training_rows
 
 
 class ExportTests(unittest.TestCase):
@@ -28,6 +30,46 @@ class ExportTests(unittest.TestCase):
     def test_matches_java_canonical_encoding(self):
         board = self.row()["evaluation"]["before"]
         self.assertEqual(question_id(board), "bubble-board-v1:" + hashlib.sha256(b"4,-1|0|1|0").hexdigest())
+
+    def test_bubble_export_and_training_keep_sort_directions_separate(self):
+        ascending, descending = self.row(), self.row()
+        board = ascending["evaluation"]["before"]
+        descending["attemptId"] = "descending-attempt"
+        for row in (ascending, descending):
+            row["evaluation"].update(serverVerified=True, inputVerified=True, inputProvenance="server_challenge")
+        descending["evaluation"].update(encodingVersion=BUBBLE_DESCENDING_CONTRACT[0],
+                                        predictionTarget=BUBBLE_DESCENDING_CONTRACT[1],
+                                        questionId=question_id(board))
+        rows = [ascending, descending]
+
+        default, summary = transform(rows, b"key")
+        self.assertEqual([row["questionId"] for row in default], [question_id(board)])
+        self.assertEqual(summary["excludedOutOfScopeObservations"], 1)
+
+        only_descending, _ = transform(rows, b"key", encoding_version=BUBBLE_DESCENDING_CONTRACT[0])
+        self.assertEqual([row["questionId"] for row in only_descending],
+                         [question_id(board, BUBBLE_DESCENDING_CONTRACT[0])])
+
+        observations, report = transform_all(rows, b"key")
+        self.assertCountEqual(observations, default + only_descending)
+        self.assertEqual({(r["encodingVersion"], r["predictionTarget"]) for r in report["contracts"]},
+                         {BUBBLE_CONTRACT, BUBBLE_DESCENDING_CONTRACT})
+        selected, excluded = select_training_rows(observations, ["bubble"])
+        self.assertEqual(selected[BUBBLE_CONTRACT], default)
+        self.assertEqual(excluded, {"unsupported_contract": 1})
+
+    def test_bubble_metadata_direction_is_only_a_fallback_for_missing_encoding(self):
+        metadata_only, explicit, unknown = self.row(), self.row(), self.row()
+        metadata_only["metadata"]["sortOrder"] = "descending"
+        explicit["attemptId"] = "explicit-encoding"
+        explicit["metadata"]["sortOrder"] = "descending"
+        explicit["evaluation"]["encodingVersion"] = BUBBLE_CONTRACT[0]
+        unknown["evaluation"]["encodingVersion"] = "future-bubble-version"
+
+        observations, report = transform_all([metadata_only, explicit, unknown], b"key")
+        self.assertCountEqual([r["encodingVersion"] for r in observations],
+                              [BUBBLE_CONTRACT[0], BUBBLE_DESCENDING_CONTRACT[0]])
+        self.assertEqual(report["excludedObservations"], {"unsupported_contract": 1})
 
     def test_qa_exclusion_and_private_identifiers(self):
         observations, report = transform([self.row(), self.row(True)], b"test-key")

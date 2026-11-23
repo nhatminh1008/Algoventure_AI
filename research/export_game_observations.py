@@ -14,7 +14,8 @@ import re
 import secrets
 import subprocess
 
-from game_training_catalog import MIXED_LESSONS, TREE_ORDERS, collection_context
+from game_training_catalog import (BUBBLE_CONTRACT, BUBBLE_DESCENDING_CONTRACT, MIXED_LESSONS,
+                                   TREE_ORDERS, collection_context)
 
 QUERY = """
 SELECT json_build_object(
@@ -33,23 +34,36 @@ ALL_QUERY = QUERY.replace("WHERE i.evaluation::jsonb->>'firstResponse'='true'",
                           "WHERE i.kind IN ('move','action')")
 
 
-def question_id(snapshot):
+def question_id(snapshot, encoding_version=BUBBLE_CONTRACT[0]):
     values = ",".join(str(item["value"]) for item in snapshot["items"])
     canonical = f'{values}|{snapshot["pair"]}|{snapshot["end"]}|{snapshot["pass"]}'
-    return "bubble-board-v1:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return f"{encoding_version}:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def transform(rows, key, include_qa=False, *, encoding_version="bubble-board-v1",
-              prediction_target="first_swap_opportunity"):
+def bubble_contract(evaluation, metadata):
+    if metadata.get("engineVersion") != "bubble-v1":
+        return None
+    encoding = evaluation.get("encodingVersion")
+    if encoding is None:
+        # Older Bubble logs omitted the contract and defaulted to ascending sort.
+        encoding = {None: BUBBLE_CONTRACT[0], "ascending": BUBBLE_CONTRACT[0],
+                    "descending": BUBBLE_DESCENDING_CONTRACT[0]}.get(metadata.get("sortOrder"))
+    contract = encoding, evaluation.get("predictionTarget", BUBBLE_CONTRACT[1])
+    return contract if contract in (BUBBLE_CONTRACT, BUBBLE_DESCENDING_CONTRACT) else None
+
+
+def transform(rows, key, include_qa=False, *, encoding_version=BUBBLE_CONTRACT[0],
+              prediction_target=BUBBLE_CONTRACT[1]):
     observations = []
     seen = set()
     excluded, out_of_scope = 0, 0
-    bubble = encoding_version == "bubble-board-v1" and prediction_target == "first_swap_opportunity"
+    contract = encoding_version, prediction_target
+    bubble = contract in (BUBBLE_CONTRACT, BUBBLE_DESCENDING_CONTRACT)
     def pseudonym(kind, value):
         return hmac.new(key, f"{kind}:{value}".encode(), hashlib.sha256).hexdigest()
     for row in sorted(rows, key=lambda item: (item.get("arrival", ""), item["attemptId"], item["sequence"])):
         e, m = row["evaluation"], row["metadata"]
-        if (m.get("engineVersion") != "bubble-v1" if bubble else
+        if (bubble_contract(e, m) != contract if bubble else
                 e.get("encodingVersion") != encoding_version or e.get("predictionTarget") != prediction_target):
             out_of_scope += 1
             continue
@@ -65,7 +79,7 @@ def transform(rows, key, include_qa=False, *, encoding_version="bubble-board-v1"
                 or (bubble and e.get("kcId") != "bubble.next_swap.v1")
                 or (not bubble and e.get("serverVerified") is not True)):
             raise ValueError("Incompatible observation")
-        qid = question_id(e["before"]) if bubble else e.get("questionId")
+        qid = question_id(e["before"], encoding_version) if bubble else e.get("questionId")
         if not isinstance(qid, str) or not re.fullmatch(re.escape(encoding_version) + r":[0-9a-f]{64}", qid):
             raise ValueError("Incompatible question ID")
         observation = dict(
@@ -98,6 +112,7 @@ def transform(rows, key, include_qa=False, *, encoding_version="bubble-board-v1"
                   questions=len({o["questionId"] for o in observations}),
                   correct=sum(o["response"] for o in observations),
                   activityCounts=dict(counts), excludedQaObservations=excluded,
+                  inputProvenanceCounts=dict(Counter(o["inputProvenance"] for o in observations)),
                   excludedOutOfScopeObservations=out_of_scope,
                   includesQa=include_qa, trainingApproved=False,
                   limitations=["Non-QA accounts are not verified study participants.",
@@ -120,7 +135,10 @@ def transform_all(rows, key, include_qa=False, expected_lessons=()):
             excluded["not_first_response"] += 1
             continue
         if metadata.get("engineVersion") == "bubble-v1":
-            contract = "bubble-board-v1", "first_swap_opportunity"
+            contract = bubble_contract(evaluation, metadata)
+            if contract is None:
+                excluded["unsupported_contract"] += 1
+                continue
         elif (evaluation.get("encodingVersion") == "game-state-v1"
               and evaluation.get("predictionTarget") == "next_action"):
             if evaluation.get("serverVerified") is not True:
@@ -161,10 +179,10 @@ def main():
     parser.add_argument("--psql", default="psql")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--include-qa", action="store_true", help="Pipeline debugging only")
-    parser.add_argument("--encoding-version", default="bubble-board-v1")
-    parser.add_argument("--prediction-target", default="first_swap_opportunity")
+    parser.add_argument("--encoding-version", default=BUBBLE_CONTRACT[0])
+    parser.add_argument("--prediction-target", default=BUBBLE_CONTRACT[1])
     parser.add_argument("--all-contracts", action="store_true",
-                        help="Export Bubble and verified game-state-v1 observations, separated by contract")
+                        help="Export ascending Bubble, descending Bubble, and verified game-state-v1 separately")
     parser.add_argument("--curriculum", type=Path, help="Optional backend curriculum.json for zero-data lesson coverage")
     args = parser.parse_args()
     result = subprocess.run([args.psql, "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-c", ALL_QUERY if args.all_contracts else QUERY],

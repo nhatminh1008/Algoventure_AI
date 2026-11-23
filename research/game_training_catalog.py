@@ -9,6 +9,7 @@ SOURCE_ENCODING = "game-state-v1"
 TRAINING_ENCODING = "game-task-v1"
 TARGET = "next_action"
 BUBBLE_CONTRACT = ("bubble-board-v1", "first_swap_opportunity")
+BUBBLE_DESCENDING_CONTRACT = ("bubble-board-descending-v1", "first_swap_opportunity")
 DECK_SIZES = {"easy": 4, "medium": 6, "hard": 8}
 ORDERS = ("ascending", "descending")
 MIXED_LESSONS = {"stack-mixed", "queue-mixed"}

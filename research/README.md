@@ -310,8 +310,9 @@ không biến checkpoint này thành model dự đoán đúng cho Bubble.
 # Export nhiều game và theo dõi độ sẵn sàng
 
 `export_game_observations.py --all-contracts --curriculum <curriculum.json>`
-xuất Bubble và non-Bubble `game-state-v1/next_action` theo từng contract, đồng
-thời ghi `lessonCoverage` cả những lesson chưa có dữ liệu. Chỉ first-response
+xuất Bubble tăng dần (`bubble-board-v1`), Bubble giảm dần
+(`bubble-board-descending-v1`) và các bài ngoài Bubble (`game-state-v1/next_action`)
+vào các thư mục contract riêng. Báo cáo `lessonCoverage` gồm cả lesson chưa có dữ liệu. Chỉ first-response
 có nhãn đúng/sai đã chấm mới được đưa vào; telemetry chưa chấm và retry được đếm
 riêng. Không gọi inference hay tự training trong bước export.
 
@@ -335,7 +336,9 @@ dùng phản hồi đầu tiên đã được Backend chấm trên đề Backend
 cần đăng nhập để gửi log của các lượt này. Giữ cùng thư mục export giữa các
 lần xuất để dùng lại khóa mã hóa định danh và giữ ổn định tập của mỗi người.
 
-Bubble dùng contract `bubble-board-v1` và mục tiêu `first_swap_opportunity`.
+Pipeline huấn luyện Bubble hiện dùng contract tăng dần `bubble-board-v1` và mục
+tiêu `first_swap_opportunity`. Log giảm dần được giữ trong export riêng để đo
+độ phủ của chiều này và chuẩn bị catalog phù hợp.
 Các bài còn lại dùng `game-task-v1` cho huấn luyện offline, với mục tiêu dự đoán
 tính đúng của phản hồi tiếp theo. Loại câu hỏi dùng bài và độ khó. Riêng Stack
 và Queue Tổng hợp, loại câu hỏi dùng thêm chiều xếp và số thẻ đang ở trên bàn
@@ -362,3 +365,49 @@ Stack và Queue. Có thể chỉ định đường dẫn curriculum bằng `--cu
 bị dataset trong một thư mục riêng. Trainer từ chối dataset có cờ QA.
 Huấn luyện thử cần chuỗi ở cả train và validation. Đánh giá checkpoint trên
 người học giữ riêng trước khi dùng trong API.
+
+## Kết quả cả màn trên bản đồ và trong lớp
+
+Chạy từ thư mục AI với `psql` và biến kết nối `PG*` của Neon. Mỗi lần chạy
+đọc một snapshot trong giao dịch chỉ đọc và tạo một thư mục kết quả mới.
+Dùng lại khóa 32 byte của lần xuất trước để giữ cùng mã người học và cùng tập
+kiểm định. Lần đầu có thể bỏ `--key-file` để sinh khóa trong thư mục kết quả.
+
+```powershell
+python research/export_game_outcomes.py --curriculum ../AlgoVenture_Backend/src/main/resources/curriculum.json --key-file .runtime/map-export/pseudonym.key --output .runtime/level-outcomes-01
+```
+
+`attempts.jsonl` có một dòng cho mỗi lượt chơi thường của người học, kể cả
+lượt bỏ dở và đang chơi. Mã người học, lượt chơi, đề máy chủ và bài giao được
+thay bằng HMAC. Bộ lọc QA dùng quy ước email hiện có. Mỗi dòng giữ nguồn
+bản đồ/lớp, đơn vị chơi, mức/chặng, thời điểm chơi/nhận, giới hạn cấp cho
+đề, số lỗi đã chấm, trạng thái báo về và bằng chứng xác minh. Khi chơi lại
+cùng đề, biên nhận được gắn theo mã lượt hoặc bằng một kết quả qua duy nhất
+khớp người, bài, bài giao và mã đề. Biên nhận cho một lượt có thể chỉ xác nhận
+một chặng trong cả bài giao.
+
+- `verifiedPassed` có giá trị khi backend xác minh kết quả qua hợp đồng
+  `attemptOutcome` hoặc có bằng chứng lịch sử từ luồng Bubble, điểm chính thức
+  hoặc biên nhận. Dữ liệu có điểm 0 sao mâu thuẫn với trạng thái qua được để trống.
+- `researchPassed` bổ sung các kết quả lịch sử có thời gian và số lỗi phù hợp
+  công thức hiện tại. Nhóm này mang `evidenceTier=corroborated`. Đối soát kiểm
+  tra thời gian chơi sau khi trừ các khoảng tạm dừng, thời gian kể từ lúc cấp
+  đề, luật phạt và giới hạn màn. Với ván cũ có chuyển chặng giữa lượt, bộ xuất
+  giữ kết quả chưa xác minh khi thiếu bằng chứng chính thức. Trường phiên bản
+  luật để trống nếu client cũ không gửi.
+- `summary.json` tách số lượt có trạng thái qua/hết giờ trên đề máy chủ sau
+  khi qua Dễ (`afterEasyReported`), số có bằng chứng để nghiên cứu
+  (`afterEasyPass`) và số đã xác minh (`afterEasyVerified`). Mốc thời gian
+  là lúc kết thúc Dễ so với lúc bắt đầu Thường/Khó của cùng người và cùng
+  game có quyền chọn mức. Bảng `coverage` giữ cả các game có số mẫu bằng 0.
+  Giữ ngữ cảnh bài giao khi đánh giá chính sách chọn mức tự do. Khi dựng đặc
+  trưng cho một quyết định thật, chỉ dùng dữ liệu backend đã nhận trước quyết
+  định đó. Trạng thái, thời gian thực chơi và số lỗi của lượt đích chỉ phục vụ
+  xác định/kiểm tra nhãn.
+
+Trong lần đối soát Neon ngày 24/11/2026, có 2.327 lượt của 44 tài khoản. Nhóm
+sau khi qua Dễ có 555 lượt kết thúc trên đề đã cấp. Có 523 lượt qua đã xác
+minh và 28 lượt hết giờ đối soát được theo công thức hiện tại. Bốn lượt hết
+giờ còn lại có thời gian chơi báo về vượt thời gian sau khi trừ lúc tạm dừng.
+Tập nghiên cứu tương ứng có 551 lượt. Số liệu được tính lại theo snapshot
+khi chạy lệnh trên.
