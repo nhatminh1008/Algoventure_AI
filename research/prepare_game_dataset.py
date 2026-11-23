@@ -195,7 +195,8 @@ def select_training_rows(rows, lessons, *, qa_smoke=False):
             excluded[reason] += 1
             continue
         selected[(TRAINING_ENCODING, TARGET)].append(
-            {**row, "encodingVersion": TRAINING_ENCODING, "questionId": entry["questionId"]})
+            {**row, "encodingVersion": TRAINING_ENCODING, "questionId": entry["questionId"],
+             "difficulty": entry["difficulty"]})
     return selected, dict(excluded)
 
 

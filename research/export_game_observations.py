@@ -14,7 +14,7 @@ import re
 import secrets
 import subprocess
 
-from game_training_catalog import MIXED_LESSONS, collection_context
+from game_training_catalog import MIXED_LESSONS, TREE_ORDERS, collection_context
 
 QUERY = """
 SELECT json_build_object(
@@ -85,6 +85,10 @@ def transform(rows, key, include_qa=False, *, encoding_version="bubble-board-v1"
             context = collection_context(e.get("inputSnapshot"))
             if context is not None:
                 observation["mixedOrdering"] = context
+        if not bubble and observation["lessonId"] in TREE_ORDERS and "treeTraversal" in e:
+            state = e["treeTraversal"]
+            observation["treeTraversal"] = ({name: state.get(name) for name in ("stage", "order", "nodeCount")}
+                                            if isinstance(state, dict) else None)
         observations.append(observation)
     counts = Counter(o["activity"] for o in observations)
     report = dict(schemaVersion=1, encodingVersion=encoding_version,

@@ -12,6 +12,19 @@ class ExportTests(unittest.TestCase):
                     evaluation=dict(firstResponse=True, correct=False, kcId="bubble.next_swap.v1",
                                     before=dict(items=[dict(value=4), dict(value=-1)], pair=0, end=1, **{"pass": 0})))
 
+    def test_randomized_tree_context_survives_export_without_copying_the_board(self):
+        row = self.row()
+        row["lessonId"] = "tree-bfs"
+        row["metadata"].update(engineVersion="gameplay-v1", difficulty="hard")
+        row["evaluation"].update(lessonId="tree-bfs", kcId="tree-bfs.next_action.v1",
+            encodingVersion="game-state-v1", predictionTarget="next_action",
+            questionId="game-state-v1:" + "a" * 64, serverVerified=True, inputVerified=True,
+            inputProvenance="server_challenge", treeTraversal=dict(stage=2, order="right-first", nodeCount=9),
+            inputSnapshot={"rounds": [{"nodes": {"0": 20}}]})
+        observations, _ = transform_all([row], b"key")
+        self.assertEqual(observations[0]["treeTraversal"], dict(stage=2, order="right-first", nodeCount=9))
+        self.assertNotIn("inputSnapshot", observations[0])
+
     def test_matches_java_canonical_encoding(self):
         board = self.row()["evaluation"]["before"]
         self.assertEqual(question_id(board), "bubble-board-v1:" + hashlib.sha256(b"4,-1|0|1|0").hexdigest())

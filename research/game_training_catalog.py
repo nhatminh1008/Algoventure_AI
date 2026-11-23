@@ -12,6 +12,15 @@ BUBBLE_CONTRACT = ("bubble-board-v1", "first_swap_opportunity")
 DECK_SIZES = {"easy": 4, "medium": 6, "hard": 8}
 ORDERS = ("ascending", "descending")
 MIXED_LESSONS = {"stack-mixed", "queue-mixed"}
+TREE_ORDERS = {
+    "tree-dfs": ("preorder", "inorder", "postorder"),
+    "tree-bfs": ("left-first", "right-first"),
+}
+TREE_DIFFICULTIES = ("easy", "medium", "hard")
+
+
+def tree_sizes(stage):
+    return range(5 + 3 * (stage - 1), 8 + 3 * (stage - 1))
 
 
 def curriculum_lessons(path: Path, *, collections_only=False):
@@ -44,6 +53,10 @@ def game_catalog(lessons):
                                  for order in ORDERS for count in range(size + 1))
             else:
                 exercises.append(task(lesson, difficulty))
+        if lesson in TREE_ORDERS:
+            for stage, difficulty in enumerate(TREE_DIFFICULTIES, 1):
+                exercises.extend(task(lesson, difficulty, order=order, nodeCount=size)
+                                 for order in TREE_ORDERS[lesson] for size in tree_sizes(stage))
     return dict(schemaVersion=1, encodingVersion=TRAINING_ENCODING, predictionTarget=TARGET,
                 exercises=exercises)
 
@@ -63,6 +76,15 @@ def task_type(row):
     lesson, difficulty = row["lessonId"], row.get("difficulty")
     if not isinstance(difficulty, str) or difficulty not in DECK_SIZES:
         return None, "unknown_difficulty"
+    if lesson in TREE_ORDERS and "treeTraversal" in row:
+        state = row["treeTraversal"]
+        if not isinstance(state, dict):
+            return None, "invalid_tree_traversal_state"
+        stage, order, count = state.get("stage"), state.get("order"), state.get("nodeCount")
+        if (type(stage) is not int or not 1 <= stage <= len(TREE_DIFFICULTIES)
+                or order not in TREE_ORDERS[lesson] or type(count) is not int or count not in tree_sizes(stage)):
+            return None, "invalid_tree_traversal_state"
+        return task(lesson, TREE_DIFFICULTIES[stage - 1], order=order, nodeCount=count), None
     if lesson not in MIXED_LESSONS:
         return task(lesson, difficulty), None
     state = row.get("mixedOrdering")

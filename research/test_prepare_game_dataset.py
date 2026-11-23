@@ -138,6 +138,26 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual(len(sequences["train"][0]["responses"]), 24)
         self.assertEqual(sum(row["trainObservations"] for row in report["candidateCoverage"]), 24)
 
+    def test_tree_task_types_use_the_issued_rule_size_and_actual_difficulty(self):
+        rows = [
+            game_observation("tree-dfs", 1, "hard", treeTraversal=dict(stage=1, order="inorder", nodeCount=5)),
+            game_observation("tree-dfs", 2, "hard", treeTraversal=dict(stage=2, order="inorder", nodeCount=10)),
+            game_observation("tree-bfs", 3, "hard", treeTraversal=dict(stage=3, order="right-first", nodeCount=12)),
+            game_observation("tree-bfs", 4, "hard", treeTraversal=dict(stage=3, order="left-first", nodeCount=12)),
+            game_observation("tree-dfs", 5, "hard"),
+            game_observation("tree-bfs", 6, "hard", treeTraversal=dict(stage=1, order="right-first", nodeCount=12)),
+        ]
+        selected, excluded = select_training_rows(rows, ["tree-dfs", "tree-bfs"])
+        self.assertEqual(excluded, {"invalid_tree_traversal_state": 1})
+        projected = selected[(TRAINING_ENCODING, "next_action")]
+        self.assertEqual([row["difficulty"] for row in projected], ["easy", "medium", "hard", "hard", "hard"])
+        ids = {row["questionId"] for row in projected}
+        self.assertEqual(len(ids), 5)
+        catalog = game_catalog(["tree-dfs", "tree-bfs"])
+        self.assertTrue(ids.issubset({row["questionId"] for row in candidate_questions(catalog)}))
+        _, vocab, _, _ = prepare(projected, catalog)
+        self.assertEqual(len(vocab["questionVocab"]), 5)
+
     def test_curriculum_selection_keeps_qa_smoke_and_legacy_rules_out_of_training(self):
         order = dict(sortOrder="ascending", deckSize=8, cardsInPlay=3)
         current = game_observation("stack-mixed", 1, "hard", mixedOrdering=order)
