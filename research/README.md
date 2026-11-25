@@ -411,3 +411,21 @@ minh và 28 lượt hết giờ đối soát được theo công thức hiện t
 giờ còn lại có thời gian chơi báo về vượt thời gian sau khi trừ lúc tạm dừng.
 Tập nghiên cứu tương ứng có 551 lượt. Số liệu được tính lại theo snapshot
 khi chạy lệnh trên.
+
+### Huấn luyện thử mô hình qua cả màn
+
+Dùng Python trong môi trường nghiên cứu và một snapshot từ bộ xuất kết quả.
+
+```powershell
+python research/train_game_completion.py --source .runtime/level-outcomes-01 --output .runtime/game-completion-01
+```
+
+Mô hình hồi quy logistic dùng chung cho 13 bài cho chọn độ khó. Tập chính
+dùng nhãn đã xác minh và yêu cầu backend đã nhận lượt qua Dễ trước lúc bắt
+đầu lượt đích. Với lần chọn Thường/Khó đầu tiên, đặc trưng lấy tại lúc
+backend xác nhận lượt qua Dễ đầu tiên. Mỗi người học được giữ riêng trong
+một lượt đánh giá. Báo cáo so sánh xác suất với cách dùng tỷ lệ qua chung
+và cách dự đoán theo bài, độ khó. Khi so sánh với mốc 70%, chỉ điểm số của
+mức người chơi thật sự chọn có kết quả để đối chiếu. File `model.json` chứa
+trọng số huấn luyện thử. File `evaluation.json` chứa kết quả ngoài mẫu
+và số lượt đánh giá được trong vùng 65–75%.
