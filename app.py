@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from model_registry import ModelRegistry
 from bubble_completion import CompletionPredictor, CompletionRequest
+from game_completion import CompletionRecommendationRequest, GameCompletionPredictor
+from research.completion_features import LESSONS
 from tutor import POLICY, TARGET_CORRECTNESS
 
 
@@ -64,6 +66,7 @@ class Recommend(StrictModel):
 async def lifespan(app: FastAPI):
     app.state.tutor = ModelRegistry.from_environment()
     app.state.bubble_completion = CompletionPredictor.from_environment()
+    app.state.game_completion = GameCompletionPredictor.from_environment()
     yield
 
 
@@ -77,7 +80,11 @@ def health():
             "experimental": tutor.experimental,
             "policyVersion": POLICY, "targetCorrectness": TARGET_CORRECTNESS,
             "models": tutor.coverage() if isinstance(tutor, ModelRegistry) else [],
-            "bubbleCompletionModelStatus": app.state.bubble_completion.status}
+            "bubbleCompletionModelStatus": app.state.bubble_completion.status,
+            "completionModelStatus": app.state.game_completion.status,
+            "completionModelVersion": app.state.game_completion.version,
+            "completionModelSha256": app.state.game_completion.digest,
+            "completionLessonIds": LESSONS if app.state.game_completion.model is not None else []}
 
 
 @app.post("/v1/recommendations")
@@ -92,3 +99,8 @@ def recommend(body: Recommend):
 @app.post("/v1/bubble/pass-probabilities")
 def bubble_pass_probabilities(body: CompletionRequest):
     return app.state.bubble_completion.predict(body)
+
+
+@app.post("/v1/completion/recommendation")
+def completion_recommendation(body: CompletionRecommendationRequest):
+    return app.state.game_completion.recommend(body)

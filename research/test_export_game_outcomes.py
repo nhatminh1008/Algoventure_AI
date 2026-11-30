@@ -19,6 +19,13 @@ def attempt(**changes):
 
 
 class AttemptOutcomesTest(unittest.TestCase):
+    def test_first_response_counts_preserve_measured_zero_and_missing_legacy_fields(self):
+        for fields, expected in (({}, (None, None)), (dict(verifiedFirstCorrect=3, verifiedFirstIncorrect=0), (3, 0))):
+            with self.subTest(fields=fields):
+                [row], _ = export([attempt(mistakes=4, **fields)], b"x" * 32, {"bfs"})
+                self.assertEqual((row["verifiedFirstCorrect"], row["verifiedFirstIncorrect"]), expected)
+                self.assertEqual(row["verifiedMistakes"], 4)
+
     def test_legacy_timeout_corroboration_keeps_rule_and_labels_distinct(self):
         [row], report = export([attempt()], b"x" * 32, {"bfs"})
         self.assertIsNone(row["verifiedPassed"])

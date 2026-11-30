@@ -11,11 +11,10 @@ import secrets
 import subprocess
 import tempfile
 
+from completion_features import SELECTABLE
 from prepare_game_dataset import learner_split
 
 LEVELS = ("easy", "medium", "hard")
-SELECTABLE = {"bubble", "selection", "insertion", "merge", "quick", "linear", "binary",
-              "stack-mixed", "queue-mixed", "graph-basics", "bfs", "dfs", "dijkstra"}
 SINGLE = {"stack-push", "stack-pop", "stack-peek", "queue-enqueue", "queue-dequeue", "queue-peek"}
 LINKED = {"linked-list", "linked-traversal", "linked-search", "linked-insertion", "linked-deletion", "linked-reversal"}
 COURSES = {"matrix", "matrix-transpose", "matrix-spiral", "matrix-bfs", "matrix-dfs", "tree-basics",
@@ -167,6 +166,7 @@ def export(rows, key, curriculum):
             issuedTimeLimitSeconds=row["limitSeconds"], reportedTimingVersion=row["reportedTimingVersion"],
             reportedElapsedMs=row["elapsedMs"], reportedActiveMs=row["activeMs"],
             pausedClockMs=row["pausedMs"],
+            verifiedFirstCorrect=row.get("verifiedFirstCorrect"), verifiedFirstIncorrect=row.get("verifiedFirstIncorrect"),
             verifiedMistakes=row["mistakes"], receiptMatch={1: "attempt", 2: "unique_challenge"}.get(row["receiptMatch"]),
             ambiguousReceipt=row["ambiguousReceipt"], outcomeSchemaVersion=(
                 row["outcome"].get("schemaVersion") if isinstance(row["outcome"], dict) else None)))

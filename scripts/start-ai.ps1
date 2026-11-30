@@ -4,19 +4,35 @@ param(
     [switch]$Experimental,
     [switch]$TestArtifacts,
     [switch]$Background,
-    [ValidateRange(1, 65535)][int]$Port = 8000
+    [ValidateRange(1, 65535)][int]$Port = 8000,
+    [string]$CompletionModel
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if ($Manifest -and $Registry) { throw 'Choose either -Manifest or -Registry.' }
 if ($TestArtifacts -and -not $Experimental) { throw '-TestArtifacts requires -Experimental.' }
+if ($CompletionModel -and -not $Experimental) { throw '-CompletionModel requires -Experimental.' }
+$completionPath = $null
+$completionHash = $null
+if ($Experimental) {
+    $requestedCompletion = if ($CompletionModel) { $CompletionModel } else { $env:AI_GAME_COMPLETION_MODEL }
+    $knownModel = Join-Path $projectRoot '.runtime/game-completion-20261130-214532/action-history/model.json'
+    if (-not $requestedCompletion -and -not $TestArtifacts -and (Test-Path -LiteralPath $knownModel -PathType Leaf)) {
+        $requestedCompletion = $knownModel
+    }
+    if ($requestedCompletion) {
+        $completionPath = (Resolve-Path -LiteralPath $requestedCompletion -ErrorAction Stop).Path
+        $completionHash = (Get-FileHash -LiteralPath $completionPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+}
 if (-not $Manifest -and -not $Registry -and -not $env:AI_MODEL_MANIFEST -and -not $env:AI_MODEL_REGISTRY) {
     $defaultManifest = Join-Path $projectRoot '.runtime/ai-research/game-simplekt-v2-serving/manifest.json'
     if ($Experimental) {
-        if (-not (Test-Path -LiteralPath $defaultManifest -PathType Leaf)) {
+        if (Test-Path -LiteralPath $defaultManifest -PathType Leaf) {
+            $Manifest = $defaultManifest
+        } elseif (-not $completionPath) {
             throw 'Export the simpleKT game artifact to .runtime/ai-research/game-simplekt-v2-serving first, or pass -Manifest. See research/GAME_SIMPLEKT_V2.md.'
         }
-        $Manifest = $defaultManifest
     }
 }
 
@@ -38,6 +54,8 @@ function Get-AiListener {
 
 function Test-AiReady($health) {
     if ($health.status -ne 'ok') { return $false }
+    if ($completionPath -and ($health.completionModelStatus -ne 'experimental_ready' -or
+        $health.completionModelSha256 -ne $completionHash)) { return $false }
     if (-not ($env:AI_MODEL_MANIFEST -or $env:AI_MODEL_REGISTRY)) { return $true }
     return @($health.models | Where-Object { $_.inferenceReady }).Count -gt 0
 }
@@ -46,6 +64,7 @@ $oldManifest = $env:AI_MODEL_MANIFEST
 $oldRegistry = $env:AI_MODEL_REGISTRY
 $oldExperimental = $env:AI_ALLOW_EXPERIMENTAL
 $oldTestArtifacts = $env:AI_ALLOW_TEST_ARTIFACTS
+$oldCompletionModel = $env:AI_GAME_COMPLETION_MODEL
 try {
     if ($Manifest -or $Registry) {
         $env:AI_MODEL_MANIFEST = $manifestPath
@@ -53,6 +72,7 @@ try {
     }
     $env:AI_ALLOW_EXPERIMENTAL = if ($Experimental) { 'true' } else { 'false' }
     $env:AI_ALLOW_TEST_ARTIFACTS = if ($TestArtifacts) { 'true' } else { 'false' }
+    $env:AI_GAME_COMPLETION_MODEL = $completionPath
     Push-Location $projectRoot
     try {
         if ($Background) {
@@ -68,6 +88,7 @@ try {
                 if ($listener -and $existing -and $listener.OwningProcess -eq $existing.servicePid -and
                     [string]$existing.manifest -eq [string]$env:AI_MODEL_MANIFEST -and
                     [string]$existing.registry -eq [string]$env:AI_MODEL_REGISTRY -and
+                    [string]$existing.completionModel -eq [string]$completionPath -and
                     $existing.experimental -eq [bool]$Experimental -and $existing.testArtifacts -eq [bool]$TestArtifacts -and
                     (Test-AiReady (Get-AiHealth))) {
                     Write-Host "AI already healthy at $healthUrl (PID $($existing.servicePid)). The existing process was kept."
@@ -84,6 +105,7 @@ try {
             $metadata = [ordered]@{
                 port = $Port; launcherPid = $process.Id
                 manifest = $env:AI_MODEL_MANIFEST; registry = $env:AI_MODEL_REGISTRY
+                completionModel = $completionPath; completionModelSha256 = $completionHash
                 experimental = [bool]$Experimental; testArtifacts = [bool]$TestArtifacts
                 stdout = $stdout; stderr = $stderr
                 healthUrl = $healthUrl; startedAt = (Get-Date).ToString('o')
@@ -120,4 +142,5 @@ try {
     $env:AI_MODEL_REGISTRY = $oldRegistry
     $env:AI_ALLOW_EXPERIMENTAL = $oldExperimental
     $env:AI_ALLOW_TEST_ARTIFACTS = $oldTestArtifacts
+    $env:AI_GAME_COMPLETION_MODEL = $oldCompletionModel
 }

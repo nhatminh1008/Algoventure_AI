@@ -15,53 +15,19 @@ import sklearn
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-from export_game_outcomes import SELECTABLE
+from completion_features import (ACTION_HISTORY_FEATURES, CONTEXT_FEATURES, HISTORY_FEATURES,
+                                 LESSONS, LEVELS, SELECTABLE, TARGET, action_features, features)
+from completion_holdout import evaluate_holdout
+from prepare_game_dataset import learner_split
 
 
-LESSONS = sorted(SELECTABLE)
-LEVELS = ("medium", "hard")
 SEED = 42
 FOLD_COUNT = 3
 REGULARIZATION_C = 0.3
-TARGET = 0.70
 NEAR_TARGET = (0.65, 0.75)
 
-CONTEXT_FEATURES = ["hard", *[f"lesson:{lesson}" for lesson in LESSONS]]
-HISTORY_FEATURES = [
-    "gameAttempts", "gamePassRate", "candidateAttempts", "candidatePassRate",
-    "curriculumAttempts", "curriculumPassRate", "latestMistakes",
-    "latestEasyMistakes", "latestEasyElapsedFraction", "missingEasyElapsed",
-]
 
-
-def rate(rows):
-    return (1 + sum(row["verifiedPassed"] for row in rows)) / (2 + len(rows))
-
-
-def elapsed_fraction(row):
-    active = row["reportedActiveMs"]
-    if active is None and row["engineVersion"] == "bubble-v1":
-        active = row["reportedElapsedMs"]
-    limit = row["issuedTimeLimitSeconds"]
-    if type(active) is int and type(limit) is int and 0 <= active and limit > 0:
-        return min(active / (1000 * limit), 1.0), 0
-    return 0.0, 1
-
-
-def features(history, game_history, latest_easy, lesson, candidate):
-    level_history = [row for row in game_history if row["difficulty"] == candidate]
-    fraction, missing = elapsed_fraction(latest_easy)
-    return [
-        int(candidate == "hard"), *[int(lesson == name) for name in LESSONS],
-        np.log1p(len(game_history)), rate(game_history),
-        np.log1p(len(level_history)), rate(level_history),
-        np.log1p(len(history)), rate(history),
-        np.log1p(game_history[-1]["verifiedMistakes"] or 0),
-        np.log1p(latest_easy["verifiedMistakes"] or 0), fraction, missing,
-    ]
-
-
-def examples(attempts):
+def examples(attempts, *, action_history=False):
     by_learner = defaultdict(list)
     for row in attempts:
         if row["playUnit"] == "selectable_difficulty" and row["lessonId"] in SELECTABLE:
@@ -71,6 +37,10 @@ def examples(attempts):
         verified = []
         for row in rows:
             if type(row["verifiedPassed"]) is bool and row["terminalAt"] and row["terminalReceivedAt"]:
+                if action_history and any(type(row.get(key)) is not int or row[key] < 0
+                                          for key in ("verifiedFirstCorrect", "verifiedFirstIncorrect")):
+                    raise ValueError("--action-history requires nonnegative integer verifiedFirstCorrect and "
+                                     "verifiedFirstIncorrect on verified attempts; re-export the snapshot")
                 # Both playing and server receipt must precede the decision.
                 finished = datetime.fromisoformat(row["terminalAt"])
                 received = datetime.fromisoformat(row["terminalReceivedAt"])
@@ -96,10 +66,11 @@ def examples(attempts):
             # Score the first choice with the history available when Easy was confirmed.
             history = [prior for at, prior in available if not first_choice or at <= easy_at]
             game_history = [prior for prior in history if prior["lessonId"] == lesson]
+            actions = action_features(history, easy_attempt) if action_history else []
             result.append({
                 "learner": learner, "lesson": lesson, "difficulty": candidate, "source": row["source"],
                 "passed": int(row["verifiedPassed"]), "firstChoice": first_choice,
-                "features": [features(history, game_history, easy_attempt, lesson, level) for level in LEVELS],
+                "features": [features(history, game_history, easy_attempt, lesson, level) + actions for level in LEVELS],
             })
     return result
 
@@ -168,9 +139,12 @@ def fit(values, labels):
     return LogisticRegression(C=REGULARIZATION_C, max_iter=1000).fit(values, labels)
 
 
-def run(rows):
+def run(rows, *, action_history=False):
     labels = np.array([r["passed"] for r in rows])
     candidates = np.array([r["features"] for r in rows])
+    feature_names = CONTEXT_FEATURES + HISTORY_FEATURES + (ACTION_HISTORY_FEATURES if action_history else [])
+    if candidates.ndim != 3 or candidates.shape[1:] != (len(LEVELS), len(feature_names)):
+        raise ValueError("Missing examples or feature dimensions do not match the selected action-history mode")
     played = np.array([LEVELS.index(r["difficulty"]) for r in rows])
     values = candidates[np.arange(len(rows)), played]
     cut = len(CONTEXT_FEATURES)
@@ -231,7 +205,8 @@ def run(rows):
     model = fit(values, labels)
     artifact = {
         "schemaVersion": 1, "predictionTarget": "attempt_pass", "status": "offline_research",
-        "architecture": "l2-logistic-regression", "featureNames": CONTEXT_FEATURES + HISTORY_FEATURES,
+        "architecture": "l2-logistic-regression",
+        "featureNames": feature_names,
         "intercept": float(model.intercept_[0]), "coefficients": model.coef_[0].tolist(),
         "targetProbability": TARGET, "candidates": list(LEVELS), "lessons": LESSONS,
     }
@@ -245,6 +220,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True, help="Outcome export directory")
     parser.add_argument("--output", type=Path, required=True, help="New experiment directory")
+    parser.add_argument("--action-history", action="store_true",
+                        help="Include verified first-response counts and accuracy from Easy and earlier history")
+    parser.add_argument("--holdout-test", action="store_true",
+                        help="Reserve the exporter's stable test learners for evaluating the final weights")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Output directory already exists")
@@ -253,20 +232,47 @@ def main():
     if snapshot["schemaVersion"] != 1 or snapshot["predictionTarget"] != "attempt_pass":
         parser.error("Unsupported outcome export")
     with source.open(encoding="utf-8") as records:
-        rows = examples(json.loads(line) for line in records if line.strip())
-    report, model = run(rows)
+        rows = examples((json.loads(line) for line in records if line.strip()), action_history=args.action_history)
+    development, test = rows, []
+    if args.holdout_test:
+        development = []
+        for row in rows:
+            if learner_split(SEED, row["learner"]) == "test":
+                test.append(row)
+            else:
+                development.append(row)
+    report, model = run(development, action_history=args.action_history)
     with source.open("rb") as stream:
         source_hash = hashlib.file_digest(stream, "sha256").hexdigest()
     report.update(
         snapshotAt=snapshot["snapshotAt"], sourceSha256=source_hash,
         runnerSha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-        verifiedAfterEasyInExport=snapshot["afterEasyVerified"], evaluated=counts(rows),
+        verifiedAfterEasyInExport=snapshot["afterEasyVerified"], evaluated=counts(development),
         excludedBecauseEasyUnavailable=snapshot["afterEasyVerified"]["attempts"] - len(rows),
         protocol={"splitBy": "learner", "folds": FOLD_COUNT, "seed": SEED, "l2C": REGULARIZATION_C,
                   "numpy": np.__version__, "scikitLearn": sklearn.__version__, "near70": list(NEAR_TARGET),
                   "outcome": "verifiedPassed", "history": "verified terminal received before target start",
                   "firstChoiceHistory": "stopped when the first verified Easy pass became available"},
     )
+    if args.holdout_test:
+        report["eligible"] = counts(rows)
+        report["holdout"] = evaluate_holdout(development, test, model, fit, metrics, len(CONTEXT_FEATURES))
+        report["protocol"]["holdout"] = {
+            "partition": "Stable exporter learner_split with seed 42; test bucket held out",
+            "development": "train and validation buckets; all cross-validation and the final fit use only these learners",
+            "test": "Score the final exported weights on the test bucket",
+        }
+        model["trainingLearners"] = len({r["learner"] for r in development})
+        model["trainingAttempts"] = len(development)
+        model["trainingSplit"] = "train+validation"
+    if args.action_history:
+        report["protocol"]["actionHistory"] = {
+            "features": ACTION_HISTORY_FEATURES,
+            "counts": ["verifiedFirstCorrect", "verifiedFirstIncorrect"],
+            "historyScope": "verified terminal attempts from the 13 selectable lessons available at the decision",
+            "easyReference": "first available verified Easy pass for the first choice; latest available Easy pass for later choices",
+            "accuracy": "(correct + 1) / (correct + incorrect + 2)",
+        }
     model["sourceSha256"] = source_hash
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.output.parent) as temporary:

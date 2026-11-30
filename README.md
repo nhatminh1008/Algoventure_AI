@@ -56,8 +56,8 @@ Phạm vi hiện tại là xác suất đúng ở cơ hội đổi chỗ đầu 
 Không diễn giải thành xác suất qua cả màn, mức thành thạo toàn môn, hoặc độ
 chính xác 70% của model. Ba bài đang mở có 5/7/8 giá trị khác nhau, đúng miền
 dữ liệu. Bài cũ được giữ để đọc lịch sử/lượt chơi đã lưu, nhưng không đưa vào
-ngân hàng đề xuất mới. Chưa có model hoàn thành màn Thường/Khó hoặc model cho
-thuật toán khác; các luồng đó tiếp tục trả trạng thái/quy tắc phù hợp.
+ngân hàng đề xuất mới. Model dự đoán qua cả màn cho 13 bài có lựa chọn Thường/Khó
+được mô tả ở mục tiếp theo về artifact.
 
 ## Trạng thái triển khai
 
@@ -104,6 +104,20 @@ Internet; endpoint này dành cho backend tin cậy và không xử lý tài kho
 Swagger nội bộ của AI ở `/docs`, health ở `/health`.
 
 ## Nạp artifact
+
+### Chọn Thường hoặc Khó sau khi qua Dễ
+
+`POST /v1/completion/recommendation` dùng model logistic 27 đặc trưng để tính xác suất qua cả màn cho từng mức. Model chọn mức gần mục tiêu 70% nhất. Khi hai mức cách mục tiêu bằng nhau, model chọn Thường.
+
+Khi chạy `scripts/start-ai.ps1 -Experimental -Background`, script tìm artifact ngày 30/11/2026 tại `.runtime/game-completion-20261130-214532/action-history/model.json`. Có thể chỉ định đường dẫn bằng `-CompletionModel` hoặc `AI_GAME_COMPLETION_MODEL`. Kiểm tra `/health` để xem `completionModelStatus`, `completionModelVersion`, SHA-256 và 13 mã bài được hỗ trợ. Artifact ngày 30/11 mang phiên bản `attempt-pass-64159accdc52`.
+
+Backend gửi toàn bộ các lượt có kết quả qua/hết giờ đã xác minh thuộc 13 bài, theo thứ tự máy chủ biết kết quả tại thời điểm xác nhận qua Dễ. Lượt cuối là lượt Dễ vừa qua ở bài đang chọn. `elapsedFraction` là tỷ số thời gian chơi trên giới hạn của đề, tối đa 1. Gửi `null` khi thiếu thời gian. Các bộ đếm phản hồi đầu chỉ tính các thao tác đã chấm trên đề máy chủ.
+
+```json
+{"schemaVersion":1,"lessonId":"bubble","history":[{"lessonId":"bubble","difficulty":"easy","verifiedPassed":true,"verifiedMistakes":2,"verifiedFirstCorrect":6,"verifiedFirstIncorrect":2,"elapsedFraction":0.5}]}
+```
+
+Với ví dụ này, bản ngày 30/11 trả `status=ready`, `predictionTarget=attempt_pass`, `mediumProbability≈0.99432335`, `hardProbability≈0.99573048` và `recommendedDifficulty=medium`. Hai xác suất được tính cho cùng lịch sử. Trên tập kiểm thử của model, 825/827 lượt qua màn, chỉ 2 lượt hết giờ. Việc kiểm chứng dự đoán quanh 70% còn hạn chế.
 
 ### Dự đoán vượt qua màn Bubble Sort
 

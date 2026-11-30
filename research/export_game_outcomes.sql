@@ -70,6 +70,7 @@ SELECT json_build_object(
     'started', a.started_at, 'received', a.received_at,
     'status', a.status, 'lastKind', e.kind, 'lastAt', e.occurred_at, 'lastReceived', e.received_at,
     'elapsedMs', e.raw_event::jsonb->'elapsedMs', 'activeMs', e.raw_event::jsonb#>'{details,activePlayMs}',
+    'verifiedFirstCorrect', first_responses.correct, 'verifiedFirstIncorrect', first_responses.incorrect,
     'mistakes', s.mistakes, 'ungraded', s.ungraded, 'unverifiedMoves', s.unverified_moves, 'boundaries', s.boundaries,
     'pauses', s.outstanding_pauses, 'validPauses', coalesce(p.valid,true), 'pausedMs', coalesce(p.paused_ms,0),
     'eventIntegrity', s.first = 1 AND s.last = s.n AND s.n = a.event_count AND
@@ -89,6 +90,16 @@ LEFT JOIN game_challenges g ON g.id = coalesce(a.meta->>'serverChallengeId',a.cl
 LEFT JOIN assignment_recipients ar ON ar.user_id = a.user_id AND ar.assignment_id = a.meta->>'assignmentId'
 LEFT JOIN receipts r ON (r.user_id,r.client_attempt_id) = (a.user_id,a.client_attempt_id)
 LEFT JOIN events e ON (e.user_id,e.client_attempt_id,e.sequence_no) = (a.user_id,a.client_attempt_id,a.event_count)
+-- These counts are available when the backend receives the attempt's last exported event.
+LEFT JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE i.evaluation::jsonb->'correct' = 'true'::jsonb) AS correct,
+           count(*) FILTER (WHERE i.evaluation::jsonb->'correct' = 'false'::jsonb) AS incorrect
+    FROM learning_interactions i
+    WHERE (i.user_id,i.client_attempt_id) = (a.user_id,a.client_attempt_id)
+        AND i.sequence_no <= e.sequence_no AND i.received_at <= e.received_at
+        AND i.kind IN ('move','action')
+        AND i.evaluation::jsonb @> '{"firstResponse":true,"serverVerified":true,"inputVerified":true,"inputProvenance":"server_challenge"}'
+) first_responses ON e.sequence_no IS NOT NULL
 LEFT JOIN stats s ON (s.user_id,s.client_attempt_id) = (a.user_id,a.client_attempt_id)
 LEFT JOIN pause_times p ON (p.user_id,p.client_attempt_id) = (a.user_id,a.client_attempt_id);
 ROLLBACK;
