@@ -108,7 +108,8 @@ class Tutor:
 
     def recommend(self, history: list[dict], candidates: list[dict],
                   *, prediction_target: str = TARGET, encoding_version: str = "bubble-board-v1",
-                  lesson_id: str | None = None, history_scope: str | None = None) -> dict:
+                  lesson_id: str | None = None, history_scope: str | None = None,
+                  allow_unmapped_candidates: bool = False) -> dict:
         if not history:
             return unavailable("insufficient_history", "no_observations")
         if self.session is None:
@@ -124,6 +125,10 @@ class Tutor:
             return unavailable("model_not_ready", "incompatible_history_scope")
         if not candidates:
             return unavailable("model_not_ready", "no_eligible_exercises")
+        if allow_unmapped_candidates and (self.question_encoder is None or self.test_only
+                or encoding_version != "bubble-board-v1" or prediction_target != TARGET
+                or history_scope != "minigame"):
+            return unavailable("model_not_ready", "candidate_filter_not_supported")
         manifest = self.manifest
         qv, cv = manifest["questionVocab"], manifest["kcVocab"]
         original_candidates = candidates
@@ -150,6 +155,12 @@ class Tutor:
                         return unavailable("model_not_ready", "unsupported_history_board")
                     skipped += 1
             history = encoded_history
+        if allow_unmapped_candidates:
+            supported_candidates = [(raw, row) for raw, row in zip(original_candidates, candidates, strict=True)
+                                    if row["questionId"] in qv and row["kcId"] in cv]
+            if not supported_candidates:
+                return unavailable("model_not_ready", "no_supported_focus_exercises")
+            original_candidates, candidates = zip(*supported_candidates)
         if self.experimental:
             # Dev-only sparse history: disclose dropped boards; never invent an OOV embedding.
             known = [r for r in history if r["questionId"] in qv and r["kcId"] in cv]
@@ -158,7 +169,8 @@ class Tutor:
             if not history:
                 return unavailable("insufficient_history", "no_known_history")
         history = history[-(manifest["sequenceLength"] - 1):]
-        if any(row["questionId"] not in qv or row["kcId"] not in cv for row in history + candidates):
+        if any(row["questionId"] not in qv or row["kcId"] not in cv
+               for group in (history, candidates) for row in group):
             return unavailable("model_not_ready", "unmapped_game_items")
         try:
             import numpy as np

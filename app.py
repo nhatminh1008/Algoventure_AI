@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
 from fastapi import FastAPI
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 from model_registry import ModelRegistry
 from bubble_completion import CompletionPredictor, CompletionRequest
@@ -54,6 +54,7 @@ class Recommend(StrictModel):
     history: Annotated[list[Observation], Field(max_length=2000)]
     candidates: Annotated[list[Candidate], Field(max_length=100)]
     historyScope: Literal["minigame", "all_verified_bubble"] | None = None
+    allowUnmappedCandidates: StrictBool = False
 
     @model_validator(mode="after")
     def distinct_candidates(self):
@@ -93,7 +94,8 @@ def recommend(body: Recommend):
                                      [row.model_dump(by_alias=True, exclude_none=True) for row in body.candidates],
                                      prediction_target=body.predictionTarget,
                                      encoding_version=body.encodingVersion,
-                                     lesson_id=body.lessonId, history_scope=body.historyScope)
+                                     lesson_id=body.lessonId, history_scope=body.historyScope,
+                                     allow_unmapped_candidates=body.allowUnmappedCandidates)
 
 
 @app.post("/v1/bubble/pass-probabilities")

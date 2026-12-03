@@ -137,7 +137,8 @@ class ModelRegistry:
         return result
 
     def recommend(self, history, candidates, *, prediction_target="first_swap_opportunity",
-                  encoding_version="bubble-board-v1", lesson_id=None, history_scope=None):
+                  encoding_version="bubble-board-v1", lesson_id=None, history_scope=None,
+                  allow_unmapped_candidates=False):
         if not history:
             return unavailable("insufficient_history", "no_observations")
         if self.configuration_error:
@@ -154,9 +155,13 @@ class ModelRegistry:
                 return unavailable("model_not_ready", "unsupported_lesson")
         if len(matching) != 1:
             return unavailable("model_not_ready", "lesson_required_for_model_route")
-        result = matching[0].tutor.recommend(history, candidates, prediction_target=prediction_target,
+        backend = matching[0].tutor
+        if allow_unmapped_candidates and not isinstance(backend, Tutor):
+            return unavailable("model_not_ready", "candidate_filter_not_supported")
+        options = {"allow_unmapped_candidates": True} if allow_unmapped_candidates else {}
+        result = backend.recommend(history, candidates, prediction_target=prediction_target,
                                              encoding_version=encoding_version, lesson_id=lesson_id,
-                                             history_scope=history_scope)
+                                             history_scope=history_scope, **options)
         if result.get("status") == "ready":
             tutor = matching[0].tutor
             manifest = tutor.manifest

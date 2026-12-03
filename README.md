@@ -54,10 +54,23 @@ riêng, không gọi chúng là phần trăm thành thạo đã được chứng
 
 Phạm vi hiện tại là xác suất đúng ở cơ hội đổi chỗ đầu tiên của bài Bubble.
 Không diễn giải thành xác suất qua cả màn, mức thành thạo toàn môn, hoặc độ
-chính xác 70% của model. Ba bài đang mở có 5/7/8 giá trị khác nhau, đúng miền
-dữ liệu. Bài cũ được giữ để đọc lịch sử/lượt chơi đã lưu, nhưng không đưa vào
-ngân hàng đề xuất mới. Model dự đoán qua cả màn cho 13 bài có lựa chọn Thường/Khó
-được mô tả ở mục tiếp theo về artifact.
+chính xác 70% của model. Ba bài thư viện thông thường có 5/7/8 giá trị khác
+nhau, đúng miền dữ liệu. Bài cũ được giữ để đọc lịch sử/lượt chơi đã lưu,
+nhưng không đưa vào ngân hàng đề xuất mới. Model dự đoán qua cả màn cho 13
+bài có lựa chọn Thường/Khó được mô tả ở mục tiếp theo về artifact.
+
+Với đề chơi lại tự động, Backend có thể ưu tiên ôn nửa trái hoặc nửa phải
+của lượt quét. Backend xem 24 phản hồi đầu tiên gần nhất thuộc miền model,
+đã được chấm và có cờ xác minh trong minigame Bubble tăng dần. Một nửa cần
+ít nhất hai lỗi và tỷ lệ lỗi ít nhất một phần ba để được xét. Khi cả hai
+nửa đạt điều kiện, Backend ưu tiên tỷ lệ lỗi cao hơn. Nếu hòa, vẫn chọn đề
+theo cách thông thường.
+
+Backend lọc đề theo nửa cần ôn và giới hạn độ khó của lượt chơi. Dịch vụ AI
+chỉ chấm các loại bàn có trong vocabulary, rồi chọn xác suất gần 0,70 nhất.
+Nếu nhóm cần ôn không có đề được model hỗ trợ, Backend dùng lại bộ ba đề
+thông thường. Unity chỉ hiện lý do ôn nửa trái hoặc nửa phải khi đề được
+chọn từ nhóm tương ứng.
 
 ## Trạng thái triển khai
 

@@ -79,6 +79,38 @@ class TaskTypeServingTests(unittest.TestCase):
             self.assertFalse(result['qualityValidated'])
             self.assertEqual('experimental_game_training', result['deploymentPurpose'])
 
+    def test_focused_http_request_ranks_only_trained_types_and_preserves_raw_ids(self):
+        right_boards = []
+        for values in ([1, 2, 3, 5, 4], [1, 2, 3, 4, 5, 7, 6], [1, 2, 3, 4, 5, 6, 8, 7]):
+            before = board(values)
+            before['pair'] = len(values) - 2
+            right_boards.append(before)
+        candidates = [dict(id=f'right-{i}', questionId=board_question_id(before), kcId=KC, before=before)
+                      for i, before in enumerate(right_boards)]
+        for index, before in enumerate(right_boards[:2], 1):
+            self.tutor.manifest['questionVocab'][question_id(before)] = index
+        self.tutor.session.run.return_value = [np.array([[.4, .68], [.4, .83]])]
+        registry = ModelRegistry([ModelBinding('bubble', 'bubble-board-v1', 'first_swap_opportunity',
+            ['bubble'], self.tutor)])
+        payload = dict(schemaVersion=1, lessonId='bubble', historyScope='minigame',
+                       history=self.history, candidates=candidates)
+        with TestClient(app) as client:
+            client.app.state.tutor = registry
+            response = client.post('/v1/recommendations', json=payload).json()
+            self.assertEqual('unmapped_game_items', response['reasonCode'])
+            self.tutor.session.run.assert_not_called()
+            result = client.post('/v1/recommendations', json={**payload, 'allowUnmappedCandidates': True}).json()
+            self.assertEqual('right-0', result['exerciseId'])
+            self.assertEqual(.68, result['predictedCorrectness'])
+            self.assertEqual([item['questionId'] for item in candidates[:2]],
+                             [item['questionId'] for item in result['candidatePredictions']])
+            self.tutor.session.run.assert_called_once()
+            result = client.post('/v1/recommendations', json={**payload, 'candidates': candidates[-1:],
+                                 'allowUnmappedCandidates': True}).json()
+            self.assertEqual('no_supported_focus_exercises', result['reasonCode'])
+            self.assertIsNone(result['predictedCorrectness'])
+            self.tutor.session.run.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()
