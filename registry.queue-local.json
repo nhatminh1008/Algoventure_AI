@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "id": "bubble-simplekt",
+      "manifestPath": ".runtime/ai-research/game-simplekt-v2-serving/manifest.json"
+    },
+    {
+      "id": "stack-queue-simplekt",
+      "manifestPath": ".runtime/stack-queue-smoke/onnx/manifest.json",
+      "lessonIds": [
+        "queue-enqueue",
+        "queue-mixed",
+        "queue-peek",
+        "stack-mixed",
+        "stack-peek",
+        "stack-pop",
+        "stack-push"
+      ]
+    },
+    {
+      "id": "dequeue-simplekt",
+      "manifestPath": ".runtime/queue-dequeue-v3/onnx/manifest.json"
+    },
+    {
+      "id": "map-exercises-simplekt",
+      "optional": true,
+      "manifestPath": ".runtime/map-exercises-v1/serving/manifest.json"
+    }
+  ]
+}

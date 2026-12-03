@@ -90,6 +90,7 @@ def transform(rows, key, include_qa=False, *, encoding_version=BUBBLE_CONTRACT[0
             activity=m.get("activity") or "minigame", source=m["source"],
             exerciseId=m.get("exerciseId"), isQa=row["isQa"],
             difficulty=m.get("difficulty"),
+            stage=m.get("stage"), opportunity=e.get("opportunity"), mapExerciseId=m.get("mapExerciseId"),
             lessonId=e.get("lessonId") or m.get("lessonId") or row.get("lessonId") or ("bubble" if bubble else None),
             encodingVersion=encoding_version, predictionTarget=prediction_target,
             serverVerified=True,

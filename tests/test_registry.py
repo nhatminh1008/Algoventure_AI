@@ -80,6 +80,20 @@ class RegistryTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ModelRegistry.from_file(path / "registry.json")
 
+    def test_missing_optional_manifest_keeps_existing_routes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "manifest.json").write_text(json.dumps({
+                "encodingVersion": "game-state-v1", "predictionTarget": "next_action",
+                "lessonIds": ["queue-dequeue"], "architecture": "simplekt",
+            }), encoding="utf-8")
+            registry = root / "registry.json"
+            registry.write_text(json.dumps({"schemaVersion": 1, "models": [
+                {"id": "queue", "manifestPath": "manifest.json"},
+                {"id": "map", "manifestPath": "missing.json", "optional": True},
+            ]}), encoding="utf-8")
+            self.assertEqual([model.id for model in ModelRegistry.from_file(registry).models], ["queue"])
+
     def test_malformed_registry_reports_unavailable_without_paths_or_startup_failure(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "registry.json"

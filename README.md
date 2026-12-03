@@ -5,11 +5,27 @@ Unity/Learner tiếp tục xác thực qua JWT Bearer của backend.
 
 ## Cấu hình được chọn simpleKT và TC 70%
 
-`scripts/start-ai.ps1 -Experimental` dùng manifest
-`.runtime/ai-research/game-simplekt-v2-serving/manifest.json`. Model có kiến trúc
+`scripts/start-ai.ps1 -Experimental` nạp gói Dequeue mở rộng cùng các gói Bubble
+và Stack/Queue qua `registry.queue-local.json` khi cả ba manifest có ở vị trí
+mặc định. Registry này nạp thêm model 31 bài nếu có manifest cục bộ.
+Nếu chưa có gói Dequeue mở rộng, `registry.local.json` định tuyến hai gói cũ.
+Các model có kiến trúc
 `simplekt`, chạy ONNX Runtime; policy chọn bài có xác suất trả lời đúng gần
 `0.70` nhất. Bản logistic Bubble bên dưới là thí nghiệm đối chứng, không phải
 model mặc định cho cấu hình này.
+
+Gói Dequeue mở rộng nằm tại `.runtime/queue-dequeue-v3/onnx/manifest.json`.
+Nó dự đoán xác suất làm đúng thao tác đầu tiên của đề 4, 5 và 6 thẻ. Bản
+thử nghiệm dùng các lượt Queue đã chấm cùng dữ liệu mô phỏng cho các độ dài
+mới. Manifest ghi riêng nguồn dữ liệu và trạng thái đánh giá.
+
+Model 31 bài nằm tại `.runtime/map-exercises-v1/serving/manifest.json`. Dùng
+`research/prepare_map_exercise_pilot.py` với danh mục
+`../AlgoVenture_Backend/src/main/resources/map-next-play.json` và bản xuất lượt
+chơi đã được máy chủ chấm. Chuẩn bị dataset bằng `prepare_game_dataset.py`
+với `--simulated-map-exercise`, rồi dùng luồng train và xuất ONNX
+`--experimental`. Nhãn cho bàn mới có phản hồi mô phỏng. Manifest ghi nguồn
+dữ liệu để phân biệt kết quả kiểm thử kỹ thuật và đánh giá xác suất trên người học.
 
 ```powershell
 # Từ thư mục AlgoVenture_AI, chạy ngầm và ghi log/PID vào .runtime.

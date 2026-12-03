@@ -1,6 +1,6 @@
 """Export an experimental Game checkpoint; validate mechanics, not model quality."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import copy
 import hashlib
 import json
@@ -35,6 +35,14 @@ def serving_metadata(run, dataset, observations_path=None, history_scope=None):
             "Target Correctness selects the nearest available probability to 0.70; it does not guarantee 70% correctness.",
             "Only candidate question IDs present in the training vocabulary are supported.",
         ])
+    if dataset.get("trainingInputProvenanceCounts", {}).get("simulated_queue"):
+        metadata["trainingSummary"]["inputProvenanceCounts"] = dataset["trainingInputProvenanceCounts"]
+        metadata["limitations"].append(
+            "Queue deck lengths with no recorded player responses use simulated choices. Probabilities are experimental.")
+    if dataset.get("trainingInputProvenanceCounts", {}).get("simulated_map_exercise"):
+        metadata["trainingSummary"]["inputProvenanceCounts"] = dataset["trainingInputProvenanceCounts"]
+        metadata["limitations"].append(
+            "Exact map-board predictions include simulated opening choices; verified historical context comes from server logs.")
     if dataset["predictionTarget"] == "first_swap_opportunity":
         metadata["limitations"].append(
             "Predicts the first response at the candidate's first swap opportunity, not whole-level completion.")
@@ -119,7 +127,14 @@ def main():
     wrapper = SixTensorModel(portable).eval()
     records = [json.loads(line) for line in (args.dataset / "train.jsonl").read_text().splitlines() if line]
     history = records[0]
-    example_feed = feed_for(history, candidates, vocab, dataset["sequenceLength"])
+    groups = [candidates]
+    if dataset["encodingVersion"] == "game-exercise-v1":
+        by_lesson = defaultdict(list)
+        for candidate in candidates:
+            by_lesson[candidate["lessonId"]].append(candidate)
+        groups = list(by_lesson.values())
+    largest = max(groups, key=len)
+    example_feed = feed_for(history, largest, vocab, dataset["sequenceLength"])
     model_path = args.output / "simplekt-game-experimental.onnx"
     torch.onnx.export(wrapper, tuple(torch.from_numpy(example_feed[n]) for n in INPUTS), str(model_path),
                       input_names=list(INPUTS), output_names=["probabilities"], opset_version=17, dynamo=False,
@@ -131,8 +146,9 @@ def main():
     session = ort.InferenceSession(str(model_path), sess_options=options, providers=["CPUExecutionProvider"])
     errors, cases = [], []
     with torch.inference_mode():
-        for record in records:
-            feed = feed_for(record, candidates, vocab, dataset["sequenceLength"])
+        for index, record in enumerate(records):
+            group = groups[index % len(groups)]
+            feed = feed_for(record, group, vocab, dataset["sequenceLength"])
             expected = original({n: torch.from_numpy(a) for n, a in feed.items()}).numpy()
             errors.append(max_error(expected, session.run(None, feed)[0]))
         for length in sorted({1, 2, 17, len(history["questions"]), dataset["sequenceLength"] - 1}):
@@ -141,8 +157,8 @@ def main():
             # Repeated observed tokens exercise variable shapes, not additional study data.
             trace = {key: (history[key] * (length // len(history[key]) + 1))[:length]
                      for key in ("questions", "concepts", "responses")}
-            for count in (1, len(candidates)):
-                feed = feed_for(trace, candidates[:count], vocab, dataset["sequenceLength"])
+            for count in (1, len(largest)):
+                feed = feed_for(trace, largest[:count], vocab, dataset["sequenceLength"])
                 expected = original({n: torch.from_numpy(a) for n, a in feed.items()}).numpy()
                 converted = wrapper(*(torch.from_numpy(feed[n]) for n in INPUTS)).numpy()
                 actual = session.run(None, feed)[0]
@@ -150,7 +166,7 @@ def main():
                 changed = {n: a.copy() for n, a in feed.items()}
                 changed["shft_rseqs"][:, -1] = 1
                 errors.append(max_error(actual, session.run(None, changed)[0]))
-                selected = lambda p: min(range(count), key=lambda i: (round(abs(float(p[i, -1]) - .70), 12), candidates[i]["id"]))
+                selected = lambda p: min(range(count), key=lambda i: (round(abs(float(p[i, -1]) - .70), 12), largest[i]["id"]))
                 if selected(expected) != selected(actual):
                     raise ValueError("Target Correctness selection differs after export")
                 cases.append(dict(historyLength=length, candidates=count))

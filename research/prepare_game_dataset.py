@@ -25,9 +25,19 @@ def learner_split(seed, learner_id):
     return "train" if bucket < 6 else "validation" if bucket < 8 else "test"
 
 
-def validate_rows(rows, encoding_version, *, qa_smoke=False):
+def validate_rows(rows, encoding_version, *, qa_smoke=False, simulated_queue=False, simulated_map_exercise=False):
     seen, previous = set(), {}
     for row in rows:
+        provenance = row.get("inputProvenance")
+        simulated = provenance in {"simulated_queue", "simulated_map_exercise"}
+        permitted_simulation = (simulated_queue and provenance == "simulated_queue" and encoding_version == "game-state-v1"
+                                and row.get("lessonId") == "queue-dequeue"
+                                and row.get("kcId") == "queue-dequeue.next_action.v1"
+                                and row.get("serverVerified") is False and row.get("inputVerified") is False)
+        permitted_simulation |= (simulated_map_exercise and provenance == "simulated_map_exercise"
+                                 and encoding_version == "game-exercise-v1"
+                                 and row.get("kcId") == f'{row.get("lessonId")}.next_action.v1'
+                                 and row.get("serverVerified") is False and row.get("inputVerified") is False)
         if (not isinstance(row.get("learnerId"), str) or not row["learnerId"]
                 or not isinstance(row.get("attemptId"), str) or not row["attemptId"]
                 or type(row.get("sequence")) is not int or row["sequence"] < 1
@@ -37,7 +47,8 @@ def validate_rows(rows, encoding_version, *, qa_smoke=False):
                 or row.get("activity") not in ("minigame", "supplementary")
                 or row.get("source") not in ("map", "classroom")
                 or row.get("isQa") is not qa_smoke
-                or (encoding_version != "bubble-board-v1" and row.get("serverVerified") is not True)
+                or (simulated and not permitted_simulation)
+                or (encoding_version != "bubble-board-v1" and row.get("serverVerified") is not True and not permitted_simulation)
                 or (row["activity"] == "supplementary" and not row.get("exerciseId"))):
             raise ValueError("Invalid observation or QA data included")
         attempt = row["learnerId"], row["attemptId"]
@@ -85,7 +96,7 @@ def candidate_questions(catalog):
     return result
 
 
-def prepare(rows, catalog, seed=42, sequence_length=200, *, qa_smoke=False):
+def prepare(rows, catalog, seed=42, sequence_length=200, *, qa_smoke=False, simulated_queue=False, simulated_map_exercise=False):
     if not 2 <= sequence_length <= 200:
         raise ValueError("Sequence length must be 2..200")
     candidates = candidate_questions(catalog)
@@ -96,7 +107,8 @@ def prepare(rows, catalog, seed=42, sequence_length=200, *, qa_smoke=False):
     all_rows = rows
     rows = [r for r in rows if r.get("encodingVersion", encoding) == encoding
             and r.get("predictionTarget", target) == target]
-    validate_rows(rows, encoding, qa_smoke=qa_smoke)
+    validate_rows(rows, encoding, qa_smoke=qa_smoke, simulated_queue=simulated_queue,
+                  simulated_map_exercise=simulated_map_exercise)
     grouped = defaultdict(list)
     for row in rows:
         grouped[row["learnerId"]].append(row)
@@ -161,6 +173,12 @@ def prepare(rows, catalog, seed=42, sequence_length=200, *, qa_smoke=False):
         report["warnings"].append("Some practice candidates are missing from training vocabulary.")
     if any(r.get("inputProvenance") == "validated_client_snapshot" for r in rows):
         report["warnings"].append("Some inputs were client supplied and server graded; they were not server-issued challenges.")
+    if any(r.get("inputProvenance") in {"simulated_queue", "simulated_map_exercise"} for r in rows):
+        report["trainingInputProvenanceCounts"] = dict(Counter(r["inputProvenance"] for r in train_rows))
+    if any(r.get("inputProvenance") == "simulated_map_exercise" for r in rows):
+        report["warnings"].append("Experimental fixed-board labels include simulated first responses. They do not measure learner performance.")
+    if any(r.get("inputProvenance") == "simulated_queue" for r in rows):
+        report["warnings"].append("Simulated Queue responses test the pipeline; they do not measure learner performance.")
     report["warnings"].append("Prepared data does not certify participant identity, calibration or model quality.")
     return sequences, vocab, assignment, report
 
@@ -203,7 +221,8 @@ def select_training_rows(rows, lessons, *, qa_smoke=False):
 def write_dataset(output, observations, catalog_raw, args, observations_hash, excluded=None):
     catalog = json.loads(catalog_raw)
     sequences, vocab, assignment, report = prepare(
-        observations, catalog, args.seed, args.sequence_length, qa_smoke=args.qa_smoke)
+        observations, catalog, args.seed, args.sequence_length, qa_smoke=args.qa_smoke, simulated_queue=args.simulated_queue,
+        simulated_map_exercise=args.simulated_map_exercise)
     report["observationsSha256"] = observations_hash
     report["catalogSha256"] = hashlib.sha256(catalog_raw).hexdigest()
     if excluded is not None:
@@ -236,11 +255,18 @@ def main():
                                 help="Prepare server-issued observations from the entire backend curriculum")
     parser.add_argument("--curriculum", type=Path, help="Backend curriculum.json used by --all-lessons or --collections")
     parser.add_argument("--qa-smoke", action="store_true", help="Prepare an isolated dataset from QA logs for pipeline checks")
+    parser.add_argument("--simulated-queue", action="store_true", help="Allow explicitly labeled experimental Queue simulation")
+    parser.add_argument("--simulated-map-exercise", action="store_true",
+                        help="Allow labeled experimental map exercise simulation")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--sequence-length", type=int, default=200)
     args = parser.parse_args()
     curriculum_mode = args.all_lessons or args.collections
+    if args.simulated_queue and (curriculum_mode or not args.catalog):
+        parser.error("--simulated-queue requires an explicit Queue catalog")
+    if args.simulated_map_exercise and (curriculum_mode or not args.catalog):
+        parser.error("--simulated-map-exercise requires an explicit map exercise catalog")
     if (args.curriculum or args.qa_smoke) and not curriculum_mode:
         parser.error("--curriculum and --qa-smoke require --all-lessons or --collections")
     raw = args.observations.read_bytes()

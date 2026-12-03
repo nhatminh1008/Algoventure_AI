@@ -63,8 +63,15 @@ class ModelRegistry:
             model_path = Path(item["manifestPath"])
             if not model_path.is_absolute():
                 model_path = path.parent / model_path
-            models.append(cls._binding(model_id, model_path, item.get("lessonIds"),
-                                       allow_experimental, allow_test_artifacts))
+            optional = item.get("optional", False)
+            if type(optional) is not bool:
+                raise ValueError("Invalid model registry entry")
+            try:
+                models.append(cls._binding(model_id, model_path, item.get("lessonIds"),
+                                           allow_experimental, allow_test_artifacts))
+            except FileNotFoundError:
+                if not optional or model_path.is_file():
+                    raise
         routes = [(m.encoding, m.target, lesson) for m in models for lesson in m.lessons]
         if len(routes) != len(set(routes)):
             raise ValueError("Overlapping model routes")

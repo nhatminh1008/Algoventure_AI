@@ -28,8 +28,19 @@ if ($Experimental) {
 if (-not $Manifest -and -not $Registry -and -not $env:AI_MODEL_MANIFEST -and -not $env:AI_MODEL_REGISTRY) {
     $defaultManifest = Join-Path $projectRoot '.runtime/ai-research/game-simplekt-v2-serving/manifest.json'
     if ($Experimental) {
-        if (Test-Path -LiteralPath $defaultManifest -PathType Leaf) {
+        $queueManifest = Join-Path $projectRoot '.runtime/stack-queue-smoke/onnx/manifest.json'
+        $dequeueManifest = Join-Path $projectRoot '.runtime/queue-dequeue-v3/onnx/manifest.json'
+        if ((Test-Path -LiteralPath $dequeueManifest -PathType Leaf) -and (Test-Path -LiteralPath $defaultManifest -PathType Leaf) -and
+            (Test-Path -LiteralPath $queueManifest -PathType Leaf)) {
+            $Registry = Join-Path $projectRoot 'registry.queue-local.json'
+        } elseif ((Test-Path -LiteralPath $defaultManifest -PathType Leaf) -and (Test-Path -LiteralPath $queueManifest -PathType Leaf)) {
+            $Registry = Join-Path $projectRoot 'registry.local.json'
+        } elseif (Test-Path -LiteralPath $defaultManifest -PathType Leaf) {
             $Manifest = $defaultManifest
+        } elseif (Test-Path -LiteralPath $dequeueManifest -PathType Leaf) {
+            $Manifest = $dequeueManifest
+        } elseif (Test-Path -LiteralPath $queueManifest -PathType Leaf) {
+            $Manifest = $queueManifest
         } elseif (-not $completionPath) {
             throw 'Export the simpleKT game artifact to .runtime/ai-research/game-simplekt-v2-serving first, or pass -Manifest. See research/GAME_SIMPLEKT_V2.md.'
         }
