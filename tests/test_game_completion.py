@@ -1,4 +1,5 @@
 import json
+import math
 import os
 from pathlib import Path
 import tempfile
@@ -65,6 +66,30 @@ class GameCompletionServingTests(unittest.TestCase):
         self.path.write_text(json.dumps(model), encoding="utf-8")
         with patch.dict(os.environ, self.env):
             self.assertIsNone(GameCompletionPredictor.from_environment().model)
+
+    def test_recommends_the_difficulty_closest_to_target_after_a_verified_easy_pass(self):
+        model = json.loads(self.path.read_bytes())
+        model["coefficients"][FEATURE_NAMES.index("hard")] = math.log(7 / 3)
+        self.path.write_text(json.dumps(model), encoding="utf-8")
+        body = context()
+        with patch.dict(os.environ, self.env), TestClient(app) as client:
+            response = client.post(ENDPOINT, json=body)
+            self.assertEqual(200, response.status_code)
+            result = response.json()
+            self.assertEqual("ready", result["status"])
+            self.assertEqual("hard", result["recommendedDifficulty"])
+            self.assertEqual(.5, result["mediumProbability"])
+            self.assertAlmostEqual(.7, result["hardProbability"])
+
+            for latest in (attempt("bubble", "easy", False, 2, 4), attempt("bfs", "easy", True, 6, 0)):
+                with self.subTest(latest=latest):
+                    response = client.post(ENDPOINT, json={**body, "history": [*body["history"], latest]})
+                    self.assertEqual(200, response.status_code)
+                    result = response.json()
+                    self.assertEqual("insufficient_history", result["status"])
+                    self.assertEqual("easy_pass_required", result["reasonCode"])
+                    for key in ("recommendedDifficulty", "mediumProbability", "hardProbability"):
+                        self.assertNotIn(key, result)
 
     @unittest.skipUnless(TRAINED.is_file(), "Local 30 November training artifact required for frozen-score parity")
     def test_frozen_model_matches_independent_logits_for_cross_lesson_history(self):
