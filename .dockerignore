@@ -1,0 +1,8 @@
+*
+!*.py
+!registry.queue-local.json
+!requirements.lock.txt
+!research/
+research/*
+!research/bubble_state_features.py
+!research/completion_features.py
