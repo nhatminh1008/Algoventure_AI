@@ -9,8 +9,8 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app import app
-from game_completion import FEATURE_NAMES, GameCompletionPredictor
-from research.completion_features import LESSONS
+from game_completion import CompletionRecommendationRequest, FEATURE_NAMES, GameCompletionPredictor
+from research.completion_features import LESSONS, LEVELS, action_features, features
 
 ENDPOINT = "/v1/completion/recommendation"
 TRAINED = (Path(__file__).resolve().parents[1] / ".runtime" /
@@ -56,6 +56,32 @@ class GameCompletionServingTests(unittest.TestCase):
                              "unsupported_lesson")
             body["history"][-1]["verifiedFirstCorrect"] = -1
             self.assertEqual(client.post(ENDPOINT, json=body).status_code, 422)
+
+    def test_streaming_scores_match_offline_features_for_short_and_long_histories(self):
+        model = json.loads(self.path.read_bytes())
+        model["coefficients"] = [math.cos(i) / 7 for i in range(len(FEATURE_NAMES))]
+        predictor = GameCompletionPredictor(model)
+        rows = [attempt("bubble" if i % 5 else "bfs", ("easy", "medium", "hard")[i % 3],
+                        i % 7 < 2, i % 13, i % 11, .3) for i in range(2500)]
+        for count, elapsed in [(0, None), (15, 0.), (2500, .6)]:
+            with self.subTest(count=count, elapsed=elapsed):
+                last = attempt("bubble", "easy", True, 7, 3, elapsed)
+                history = [*rows[:count], last]
+                request = CompletionRecommendationRequest(schemaVersion=1, lessonId="bubble", history=history)
+                result = predictor.recommend(request)
+                game = [row for row in history if row["lessonId"] == "bubble"]
+                for level in LEVELS:
+                    vector = features(history, game, last, "bubble", level) + action_features(history, last)
+                    logit = math.fsum(w*v for w, v in zip(model["coefficients"], vector, strict=True))
+                    exp = math.exp(-abs(logit))
+                    expected = 1 / (1 + exp) if logit >= 0 else exp / (1 + exp)
+                    self.assertEqual(result[level + "Probability"], expected)
+
+    def test_unsupported_history_never_gets_silently_dropped(self):
+        request = CompletionRecommendationRequest(
+            schemaVersion=1, lessonId="bubble",
+            history=[attempt("unknown", "easy", True, 1, 0), *context()["history"]])
+        self.assertEqual(GameCompletionPredictor({}).recommend(request)["reasonCode"], "unsupported_lesson")
 
     def test_disabled_or_incompatible_model_is_unavailable(self):
         with patch.dict(os.environ, {**self.env, "AI_ALLOW_EXPERIMENTAL": "false"}), TestClient(app) as client:

@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from research.completion_features import (
     ACTION_HISTORY_FEATURES, CONTEXT_FEATURES, HISTORY_FEATURES, LESSONS, LEVELS, SELECTABLE, TARGET,
-    action_features, features,
+    AttemptCounts, action_features_from_counts, features_from_counts,
 )
 
 PREDICTION_TARGET = "attempt_pass"
@@ -76,21 +76,38 @@ class GameCompletionPredictor:
         if self.model is None:
             return {**result, "status": "model_not_ready"}
         lesson = request.lessonId
-        if lesson not in SELECTABLE or any(r.lessonId not in SELECTABLE for r in request.history):
+        if lesson not in SELECTABLE:
             return {**result, "status": "model_not_ready", "reasonCode": "unsupported_lesson"}
         if not request.history:
             return {**result, "status": "insufficient_history", "reasonCode": "easy_pass_required"}
+        # Preserve every verified attempt, without materialising history dictionaries
+        # or rescanning the curriculum once per candidate difficulty.
+        curriculum = AttemptCounts()
+        game = AttemptCounts()
+        levels = {level: AttemptCounts() for level in LEVELS}
+        correct = incorrect = 0
+        for row in request.history:
+            if row.lessonId not in SELECTABLE:
+                return {**result, "status": "model_not_ready", "reasonCode": "unsupported_lesson"}
+            curriculum.add(row.verifiedPassed)
+            correct += row.verifiedFirstCorrect
+            incorrect += row.verifiedFirstIncorrect
+            if row.lessonId == lesson:
+                game.add(row.verifiedPassed)
+                if row.difficulty in levels:
+                    levels[row.difficulty].add(row.verifiedPassed)
+
         last = request.history[-1]
         if last.lessonId != lesson or last.difficulty != "easy" or not last.verifiedPassed:
             return {**result, "status": "insufficient_history", "reasonCode": "easy_pass_required"}
 
-        history = [r.model_dump() for r in request.history]
-        game_history = [r for r in history if r["lessonId"] == lesson]
-        actions = action_features(history, history[-1])
+        latest_easy = last.model_dump()
+        actions = action_features_from_counts(correct, incorrect, latest_easy)
         probabilities = {}
         try:
             for level in LEVELS:
-                values = features(history, game_history, history[-1], lesson, level) + actions
+                values = features_from_counts(curriculum, game, levels[level], last.verifiedMistakes,
+                                              latest_easy, lesson, level) + actions
                 logit = self.model["intercept"] + math.fsum(
                     w*v for w, v in zip(self.model["coefficients"], values, strict=True))
                 if not math.isfinite(logit):

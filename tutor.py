@@ -1,6 +1,7 @@
 """Internal simpleKT inference. Never substitute synthetic scores for a missing artifact."""
 from __future__ import annotations
 
+from collections import deque
 import hashlib
 import json
 import math
@@ -146,29 +147,35 @@ class Tutor:
                 candidates = [encode(row) for row in candidates]
             except (ValueError, TypeError, KeyError, AttributeError):
                 return unavailable("model_not_ready", "unsupported_candidate_board")
-            encoded_history = []
-            for row in history:
-                try:
-                    encoded_history.append(encode(row))
-                except (ValueError, TypeError, KeyError, AttributeError):
-                    if not self.experimental:
-                        return unavailable("model_not_ready", "unsupported_history_board")
-                    skipped += 1
-            history = encoded_history
         if allow_unmapped_candidates:
             supported_candidates = [(raw, row) for raw, row in zip(original_candidates, candidates, strict=True)
                                     if row["questionId"] in qv and row["kcId"] in cv]
             if not supported_candidates:
                 return unavailable("model_not_ready", "no_supported_focus_exercises")
             original_candidates, candidates = zip(*supported_candidates)
-        if self.experimental:
-            # Dev-only sparse history: disclose dropped boards; never invent an OOV embedding.
-            known = [r for r in history if r["questionId"] in qv and r["kcId"] in cv]
-            skipped += len(history) - len(known)
-            history = known
+        limit = manifest["sequenceLength"] - 1
+        if self.question_encoder is not None or self.experimental:
+            # Validate the entire history, but retain only the newest usable
+            # observations. Truncation is distinct from skipping unknown items.
+            recent = deque(maxlen=limit)
+            for row in history:
+                if self.question_encoder is not None:
+                    try:
+                        row = encode(row)
+                    except (ValueError, TypeError, KeyError, AttributeError):
+                        if not self.experimental:
+                            return unavailable("model_not_ready", "unsupported_history_board")
+                        skipped += 1
+                        continue
+                if self.experimental and (row["questionId"] not in qv or row["kcId"] not in cv):
+                    skipped += 1
+                    continue
+                recent.append(row)
+            history = recent
             if not history:
                 return unavailable("insufficient_history", "no_known_history")
-        history = history[-(manifest["sequenceLength"] - 1):]
+        else:
+            history = history[-limit:]
         if any(row["questionId"] not in qv or row["kcId"] not in cv
                for group in (history, candidates) for row in group):
             return unavailable("model_not_ready", "unmapped_game_items")

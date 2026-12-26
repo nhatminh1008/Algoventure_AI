@@ -53,6 +53,20 @@ class TutorTests(unittest.TestCase):
         tutor.session.run.return_value = [np.array([.7, .8])]
         self.assertEqual("temporarily_unavailable", tutor.recommend(history, candidates)['status'])
 
+    def test_sparse_history_counts_unmapped_items_separately_from_window_truncation(self):
+        tutor = Tutor()
+        tutor.experimental = True
+        tutor.manifest = dict(architecture="simplekt", sequenceLength=3, questionVocab={"h": 0, "a": 1},
+                              kcVocab={KC: 0}, outputName="probabilities", modelVersion="test-only")
+        tutor.session = Mock()
+        tutor.session.run.return_value = [np.array([[.5, .4, .72]])]
+        history = [dict(questionId="h", kcId=KC, response=1)] * 1996
+        history.extend([dict(questionId=q, kcId=KC, response=r)
+                        for q, r in [("h", 0), ("unknown", 1), ("h", 1), ("unknown", 0)]])
+        result = tutor.recommend(history, [dict(id="next", questionId="a", kcId=KC)])
+        self.assertEqual((result["historyUsed"], result["historySkipped"]), (2, 2))
+        np.testing.assert_array_equal(tutor.session.run.call_args.args[1]["rseqs"], [[0, 1]])
+
     def test_multi_skill_contract_rejects_incompatible_artifact(self):
         tutor = Tutor()
         tutor.manifest = dict(architecture="simplekt", sequenceLength=3, predictionTarget="first_graded_response",
