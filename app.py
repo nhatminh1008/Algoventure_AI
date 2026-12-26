@@ -90,8 +90,9 @@ def health():
 
 @app.post("/v1/recommendations")
 def recommend(body: Recommend):
-    return app.state.tutor.recommend([row.model_dump(by_alias=True, exclude_none=True) for row in body.history],
-                                     [row.model_dump(by_alias=True, exclude_none=True) for row in body.candidates],
+    # Serialize the nested board aliases in one call for the whole sequence.
+    payload = body.model_dump(by_alias=True, exclude_none=True)
+    return app.state.tutor.recommend(payload["history"], payload["candidates"],
                                      prediction_target=body.predictionTarget,
                                      encoding_version=body.encodingVersion,
                                      lesson_id=body.lessonId, history_scope=body.historyScope,
